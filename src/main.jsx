@@ -5147,6 +5147,10 @@ const aiAdChannels = aiAdProperty ? {
 } : {};
 const aiAdCurrent = aiAdChannels[aiAdChannel] || null;
 async function copyAiAdText(text, label) {
+  if (aiAdChannel !== 'homepage' && aiAdProperty) {
+    const warnings = buildNaverBlogAd(aiAdProperty).warnings;
+    if (warnings.length) { setAiAdCopyStatus(warnings.join(' / ')); return; }
+  }
   const copied = await copyAdvertisementText(text || '');
   setAiAdCopyStatus(copied ? `${label} 복사 완료` : `${label} 복사 실패`);
 }
@@ -5842,7 +5846,7 @@ function buildInstagramPublishData() {
   ].filter(Boolean).join('\n');
 
   return {
-    body,
+    body: buildNaverBlogAd(data).body,
     tags: buildPublishTags(data, ['구미월세', '구미방구하기', '구미자취방']),
     photos: photos.join('\n')
   };
@@ -8217,7 +8221,7 @@ if (isStaffMode && currentStaff?.code) {
           <h4>인스타 발행자료</h4>
 
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '8px' }}>
-            <button type="button" onClick={() => handleCopy('인스타 문구', instagramPublishData.body)}>문구 복사</button>
+            <button type="button" onClick={() => handleBlogPublishCopy('인스타 문구', instagramPublishData.body)}>문구 복사</button>
             <button type="button" onClick={() => handleCopy('인스타 태그', instagramPublishData.tags)}>태그 복사</button>
             <button type="button" onClick={() => handleCopy('사진 URL', instagramPublishData.photos)}>사진 URL 복사</button>
           </div>
@@ -9251,52 +9255,7 @@ if (isStaffMode && currentStaff?.code) {
       .join('\n');
 
 const facebookAd = buildNaverBlogAd(property);
-const managementFeeRaw = String(
-  property.management_fee ??
-  property.maintenance_fee ??
-  ''
-).trim();
-
-const managementFeeNumber = Number(
-  managementFeeRaw.replace(/[^\d.]/g, '')
-);
-
-const managementFeeManwon =
-  managementFeeNumber >= 1000
-    ? managementFeeNumber / 10000
-    : managementFeeNumber;
-
-const managementFeeDetailText =
-  managementFeeManwon === 10
-    ? '관리비 세부내역: 공용전기 1만원 / 유선방송 2만원 / 인터넷 2만원 / 수도요금 2만원 / 관리용역비 3만원'
-    : '';
-
-const baseFacebookText =
-  typeof facebookAd === 'string'
-    ? facebookAd
-    : [
-        facebookAd?.title,
-        facebookAd?.body
-      ]
-        .filter(Boolean)
-        .join('\n\n');
-
-const facebookText =
-  managementFeeDetailText &&
-  !baseFacebookText.includes('관리비 세부내역:')
-    ? /관리비\s*:[^\n]*/.test(baseFacebookText)
-      ? baseFacebookText.replace(
-          /관리비\s*:[^\n]*/,
-          (managementFeeLine) =>
-            `${managementFeeLine}\n${managementFeeDetailText}`
-        )
-      : [
-          baseFacebookText,
-          '',
-          '관리비: 월 10만원',
-          managementFeeDetailText
-        ].join('\n')
-    : baseFacebookText;
+const facebookText = [facebookAd.title, facebookAd.body].filter(Boolean).join('\n\n');
 
   return (
     <div className="admin-list-item" key={property.id}>
@@ -9440,7 +9399,7 @@ const facebookText =
                         `블로그 자동작성 주의: ${blogAd.warnings.join(' / ')}`;
                       setStatus(warningMessage);
                       window.alert(warningMessage);
-                      
+                      return;
                     }
                     let popupWarning = '';
                     try {
@@ -9517,7 +9476,7 @@ const facebookText =
 
               <SocialPhotoShareButtons
                 property={property}
-                instagramText={instagramText}
+                instagramText={[facebookAd.title, ...facebookAd.body.split('\n').filter(line => !/^📷/u.test(line)), instagramTags].join('\n')}
                 facebookText={facebookText}
                 setStatus={setStatus}
               />
@@ -10668,10 +10627,10 @@ function normalizeBlogProperty(property = {}) {
   const directionMatch = directionSource.match(/^(동향|서향|남향|북향|남동향|남서향|북동향|북서향)(?:\s*[(/]?\s*(.*?기준)\s*[)]?)?$/u);
   const directionCandidate = clean(directionMatch?.[1]);
   const direction = BLOG_DIRECTIONS.has(directionCandidate) ? directionCandidate : '';
-  const directionBasis = clean(property.direction_basis || directionMatch?.[2]);
+  const directionBasis = clean(property.direction_basis || property.direction_base || property.direction_standard || directionMatch?.[2]);
 
   const parkingSource = clean(property.parking);
-  const parkingMatch = parkingSource.match(/(?:총\s*)?(\d+(?:\.\d+)?)\s*대?/u);
+  const parkingMatch = parkingSource.match(/^(?:총\s*)?(\d+)\s*대?$/u);
   const maintenanceFeeSource = clean(property.maintenance_fee || property.maintenanceFee);
   let maintenanceFee = clean(
     maintenanceFeeSource
@@ -10878,7 +10837,7 @@ function validateNaverBlogAd({ body, normalized }) {
   ];
 
   const missingFields = requiredValues
-    .filter(([, value]) => !value)
+    .filter(([, value]) => !value || /확인\s*필요|미확인|확인중|^[-–]$/u.test(String(value)))
     .map(([label]) => label);
 
   if (missingFields.length) {
@@ -11080,7 +11039,7 @@ function buildNaverBlogAd(property) {
     !data.is_sale ? legalLine('관리비', data.maintenance_fee) : '',
     !data.is_sale ? legalLine('관리비 포함 항목', data.maintenance_includes.join(', ')) : '',
     !data.is_sale ? legalLine('관리비 세부내역', maintenanceBreakdownText) : '',
-    legalLine('면적', data.exclusive_area),
+    legalLine(data.is_sale ? '면적' : '전용면적', data.exclusive_area),
     legalLine('해당 층', data.floor),
     legalLine('총층수', data.total_floors),
     legalLine('방/욕실', data.room_bath),
@@ -12735,6 +12694,8 @@ function SocialPhotoShareButtons({ property, instagramText, facebookText, setSta
   }
 }
 async function handleShare(text, platformName) {
+  const warnings = buildNaverBlogAd(property).warnings;
+  if (warnings.length) { setStatus(warnings.join(' / ')); window.alert(warnings.join(' / ')); return; }
   if (!canSharePhotoFiles(photoState.files)) {
     window.open('https://www.instagram.com/', '_blank');
   }
@@ -12827,6 +12788,8 @@ await navigator.share({ files });
   window.alert(message);
 }
 async function handleFacebookShare() {
+  const warnings = buildNaverBlogAd(property).warnings;
+  if (warnings.length) { setStatus(warnings.join(' / ')); window.alert(warnings.join(' / ')); return; }
   // 사용자 클릭 직후 문구 복사를 가장 먼저 실행
   let copied = copyAdvertisementTextSync(facebookText);
 
@@ -12908,6 +12871,8 @@ async function handleFacebookShare() {
 <button
   type="button"
   onClick={() => {
+    const warnings = buildNaverBlogAd(property).warnings;
+    if (warnings.length) { setStatus(warnings.join(' / ')); window.alert(warnings.join(' / ')); return; }
     const copied = copyAdvertisementTextSync(instagramText);
 
     const message = copied
