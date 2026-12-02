@@ -5057,6 +5057,7 @@ const aiAdLegalLines = aiAdProperty ? [
   `거래가격: ${aiAdPrice || '확인 필요'}`,
   !aiAdIsSale ? `관리비: ${aiAdMaintenanceDisplay || '확인 필요'}` : '',
   !aiAdIsSale && aiAdMaintenanceIncludes ? `관리비 포함항목: ${aiAdMaintenanceIncludes}` : '',
+  !aiAdIsSale && aiAdBlogSource ? getBlogMaintenanceBreakdown(aiAdBlogSource.normalized).map(item => `관리비 세부내역: ${item.label} 월 ${formatBlogMaintenanceAmount(item.amountManwon)}`).join('\n') : '',
   `면적: ${aiAdArea || '확인 필요'}`,
   `해당 층: ${aiAdCurrentFloor || '확인 필요'}`,
   `총층수: ${aiAdTotalFloor || '확인 필요'}`,
@@ -10627,10 +10628,10 @@ function normalizeBlogProperty(property = {}) {
   const directionMatch = directionSource.match(/^(동향|서향|남향|북향|남동향|남서향|북동향|북서향)(?:\s*[(/]?\s*(.*?기준)\s*[)]?)?$/u);
   const directionCandidate = clean(directionMatch?.[1]);
   const direction = BLOG_DIRECTIONS.has(directionCandidate) ? directionCandidate : '';
-  const directionBasis = clean(property.direction_basis || property.direction_base || property.direction_standard || directionMatch?.[2]);
+  const directionBasis = clean(property.direction_basis || property.direction_base || property.direction_standard || directionMatch?.[2]).replace(/^[\s,/(]+|[\s)]+$/gu, '');
 
   const parkingSource = clean(property.parking);
-  const parkingMatch = parkingSource.match(/^(?:총\s*)?(\d+)\s*대?$/u);
+  const parkingMatch = parkingSource.match(/(?:^|\/\s*)총\s*(\d+)\s*대/u) || parkingSource.match(/^(\d+)\s*대?$/u);
   const maintenanceFeeSource = clean(property.maintenance_fee || property.maintenanceFee);
   let maintenanceFee = clean(
     maintenanceFeeSource
