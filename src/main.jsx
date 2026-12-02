@@ -4251,20 +4251,17 @@ const infoRows = isSaleProperty
   </summary>
 
   <div className="mobile-legal-content">
-    <p>중개대상물 종류: {property.category || '계약 전 확인'}</p>
+    <p>중개대상물 종류: {property.main_use || "확인 필요"}</p>
+    <p>{isSaleProperty ? "면적" : "전용면적"}: {property.exclusive_area || property.area || "확인 필요"}</p>
     <p>거래형태: {property.trade_type || '계약 전 확인'}</p>
     <p>소재지: {property.address || '계약 전 확인'}</p>
     <p>
       가격:{' '}
       {isSaleProperty
         ? `매매가 ${
-            property.sale_price ||
-            property.deposit ||
-            '계약 전 확인'
+            listingMoney(property.sale_price || property.deposit)
           }`
-        : `보증금 ${property.deposit || '-'} / 월세 ${
-            property.rent || '-'
-          }`}
+        : `보증금 ${listingMoney(property.deposit)}${property.trade_type === '전세' ? '' : ` / 월세 ${listingMoney(property.rent)}`}`}
     </p>
     <p>관리비: {maintenanceInfo.display || '계약 전 확인'}</p>
 
@@ -4274,6 +4271,7 @@ const infoRows = isSaleProperty
       </p>
     )}
 
+    {parseBlogMaintenanceAmountManwon(property.maintenance_fee) >= 10 && <p>관리비 세부내역: {getBlogMaintenanceBreakdown(normalizeBlogProperty(property)).map(item => `${item.label} ${formatBlogMaintenanceAmount(item.amountManwon)}`).join(", ") || (String(property.maintenance_includes || "").includes("임대인 세부내역 미제공") ? "임대인 세부내역 미제공" : "확인 필요")}</p>}
     <p>층수: {getPublicFloorInfo(property.floor_info) || '계약 전 확인'}</p>
     <p>방/욕실: {property.room_bath || '계약 전 확인'}</p>
     <p>사용승인일: {property.approval_date || '계약 전 확인'}</p>
@@ -5769,11 +5767,11 @@ function getPublishSnapshot() {
     : sourceForm.parking;
 
   const directionText = isStaffMode
-    ? `${directionChoice} / 주출입구 기준`
+    ? `${directionChoice} / ${listingDirectionBasis(isStaffMode ? quickRoomType : (form.category || quickRoomType))}`
     : sourceForm.direction;
 
   const maintenanceText = isStaffMode
-    ? maintenanceType
+    ? (maintenanceType === "관리비없음" ? "관리비 없음" : maintenanceType === "확인필요" ? "관리비 확인 필요" : `관리비 ${normalizeManwon(sourceForm.maintenance_fee) || "확인 필요"} ${maintenanceType === "관리비포함" ? "포함" : "별도"}`)
     : sourceForm.maintenance_fee;
 
   return {
@@ -5785,6 +5783,7 @@ function getPublishSnapshot() {
     parking: parkingText || sourceForm.parking,
     direction: directionText || sourceForm.direction,
     maintenance_fee: maintenanceText || sourceForm.maintenance_fee,
+    maintenance_includes: isStaffMode ? (sourceForm.maintenance_includes || maintenanceItemsText) : sourceForm.maintenance_includes,
     room_bath: sourceForm.room_bath || ROOM_BATH_DEFAULTS[category] || '',
     photos: linesToArray(sourceForm.photosText)
   };
@@ -6831,7 +6830,7 @@ async function deleteDuplicateProperty(property) {
     ].filter(Boolean).join(' / ');
     const storedFloorInfo = floorInfo;
     const roomBathText = quickRoomCount || quickBathCount ? `방 ${quickRoomCount || 0} / 욕실 ${quickBathCount || 0}` : '';
-    const directionText = `${directionChoice} / 주출입구 기준`;
+    const directionText = `${directionChoice} / ${listingDirectionBasis(isStaffMode ? quickRoomType : (form.category || quickRoomType))}`;
     const moveInText = moveInChoice === '날짜 직접입력' ? (moveInDate || '날짜협의') : moveInChoice;
     const parkingText = [
       parkingTotal ? `총 ${parkingTotal}대` : '',
@@ -7841,6 +7840,8 @@ if (isStaffMode && currentStaff?.code) {
       placeholder="예: 정화조비, 건물청소비"
     />
 
+    {isStaffMode && <div className="two-cols"><Field label="전용면적(㎡, 실제 확인값)" value={form.area} onChange={(v) => updateField("area", v)} placeholder={({"원룸":"30㎡","미니투룸":"40㎡","투룸":"50㎡"})[quickRoomType] || "실제 면적"} /><Field label="건축물대장상 용도" value={form.main_use} onChange={(v) => updateField("main_use", v)} placeholder="예: 다가구주택" /></div>}
+    <Field label="관리비 세부내역 (확인 후 입력)" value={form.maintenance_includes || ""} onChange={(v) => updateField("maintenance_includes", v)} placeholder="임대인 세부내역 미제공 또는 항목별 실제 금액" />
     <section className="quick-field-section">
       <h4>7. 층 / 호수</h4>
       <div className="three-cols">
@@ -7854,7 +7855,7 @@ if (isStaffMode && currentStaff?.code) {
       </label>
     </section>
 
-    {isAdminMode && (
+    {(isAdminMode || isStaffMode) && (
     <section className="quick-field-section">
       <h4>8. 방 / 욕실</h4>
       <div className="two-cols">
@@ -7864,7 +7865,7 @@ if (isStaffMode && currentStaff?.code) {
     </section>
     )}
 
-    {isAdminMode && (
+    {(isAdminMode || isStaffMode) && (
     <ButtonChoiceGroup
       label="11. 방향"
       value={directionChoice}
@@ -7872,8 +7873,8 @@ if (isStaffMode && currentStaff?.code) {
       onChange={setDirectionChoice}
     />
     )}
-    {isAdminMode && (
-    <p className="muted quick-helper-text">방향 기준: 주출입구 기준</p>
+    {(isAdminMode || isStaffMode) && (
+    <p className="muted quick-helper-text">방향 기준: {listingDirectionBasis(isStaffMode ? quickRoomType : (form.category || quickRoomType))}</p>
     )}
 
     <ButtonChoiceGroup
@@ -10716,6 +10717,13 @@ function normalizeBlogProperty(property = {}) {
   };
 }
 
+function listingDirectionBasis(category) {
+  return /원룸|투룸|쓰리룸|주택|아파트|빌라|오피스텔|다가구|다세대|연립/u.test(String(category || "")) ? "주실 기준" : "주출입구 기준";
+}
+function listingMoney(value) {
+  const t = String(value ?? "").trim();
+  return /^\d[\d,]*(?:\.\d+)?$/u.test(t) ? `${t}만원` : t || "확인 필요";
+}
 function parseBlogMaintenanceAmountManwon(value) {
   const text = normalizeBlogText(value).replaceAll(',', '');
   if (!text) return 0;
