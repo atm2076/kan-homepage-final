@@ -4,6 +4,7 @@ import { supabase, isSupabaseReady } from './supabaseClient';
 import GumiVacancyImport from './GumiVacancyImport';
 import AIConsultation, { AIConsultationCallout, ViewingRequestsAdmin, openAiConsultation } from './AIConsultation';
 import './styles.css';
+import { publicLegalDisclosures } from './publicLegalDisclosures.js';
 
 // 직원 등록 화면은 변경 전 한 화면 간단등록 양식으로 고정합니다.
 // 10단계 위저드는 기록으로 남겨두되 직원에게 표시하지 않습니다.
@@ -3905,6 +3906,7 @@ function PropertyDetail({ property: inputProperty, allProperties = [], onSelect 
     target.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 const property = safeProperty;
+const legalDisclosure = publicLegalDisclosures(property);
 const isSaleProperty = property.category?.includes('매매') || property.trade_type === '매매';
 const primarySummaryPrice = isSaleProperty
   ? (() => {
@@ -4244,55 +4246,16 @@ const infoRows = isSaleProperty
 </div>
 </section>
 */}
-<details className="legal-box content-card mobile-legal-accordion">
+<details className="legal-box content-card mobile-legal-accordion" open>
   <summary className="mobile-legal-summary">
     <span>중개대상물 표시·광고 안내</span>
     <span className="mobile-legal-arrow">⌄</span>
   </summary>
-
   <div className="mobile-legal-content">
-    <p>중개대상물 종류: {property.main_use || "확인 필요"}</p>
-    <p>{isSaleProperty ? "면적" : "전용면적"}: {property.exclusive_area || property.area || "확인 필요"}</p>
-    <p>거래형태: {property.trade_type || '계약 전 확인'}</p>
-    <p>소재지: {property.address || '계약 전 확인'}</p>
-    <p>
-      가격:{' '}
-      {isSaleProperty
-        ? `매매가 ${
-            listingMoney(property.sale_price || property.deposit)
-          }`
-        : `보증금 ${listingMoney(property.deposit)}${property.trade_type === '전세' ? '' : ` / 월세 ${listingMoney(property.rent)}`}`}
-    </p>
-    <p>관리비: {maintenanceInfo.display || '계약 전 확인'}</p>
-
-    {maintenanceInfo.includedItems.length > 0 && (
-      <p>
-        관리비 포함 항목: {maintenanceInfo.includedItems.join(', ')}
-      </p>
-    )}
-
-    {parseBlogMaintenanceAmountManwon(property.maintenance_fee) >= 10 && <p>관리비 세부내역: {getBlogMaintenanceBreakdown(normalizeBlogProperty(property)).map(item => `${item.label} ${formatBlogMaintenanceAmount(item.amountManwon)}`).join(", ") || (String(property.maintenance_includes || "").includes("임대인 세부내역 미제공") ? "임대인 세부내역 미제공" : "확인 필요")}</p>}
-    <p>층수: {getPublicFloorInfo(property.floor_info) || '계약 전 확인'}</p>
-    <p>방/욕실: {property.room_bath || '계약 전 확인'}</p>
-    <p>사용승인일: {property.approval_date || '계약 전 확인'}</p>
-    <p>주차: {property.parking || '계약 전 확인'}</p>
-    <p>난방: {heatingText || '계약 전 확인'}</p>
-    <p>엘리베이터: {property.elevator || '계약 전 확인'}</p>
-    <p>방향: {property.direction || '계약 전 확인'}</p>
-    <p>입주가능일: {property.move_in || '계약 전 확인'}</p>
-    <p>상호명: {OFFICE.name}</p>
-    <p>소재지: {OFFICE.address}</p>
-    <p>대표공인중개사: {OFFICE.broker}</p>
-    <p>등록번호: {OFFICE.regNo}</p>
-    <p>연락처: {OFFICE.phone} / {OFFICE.tel}</p>
-
-    {property.legal_notice && (
-      <TextLines value={property.legal_notice} />
-    )}
-
-    <p>
-      ※ 세부 조건은 계약 전 현장 및 공부서류 확인 후 최종 안내드립니다.
-    </p>
+    {legalDisclosure.rows.map(([label, value]) => <p key={label}>{label}: {value}</p>)}
+    {legalDisclosure.missing.length > 0 && <p role="status">미확인 표시사항: {legalDisclosure.missing.join(', ')}. 해당 정보는 확인이 필요합니다.</p>}
+    {property.legal_notice && <TextLines value={property.legal_notice} />}
+    <p>※ 세부 조건은 계약 전 현장 및 공부서류 확인 후 최종 안내드립니다.</p>
   </div>
 </details>
             <h2>구미시의 다른 매물</h2>
