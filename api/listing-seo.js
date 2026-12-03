@@ -1,5 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
-import { publicLegalDisclosures } from '../src/publicLegalDisclosures.js';
+import { publicLegalDisclosures, canDisplayPublicAd, normalizeMaintenanceText, PUBLIC_AD_FACT_COLUMNS } from '../src/publicLegalDisclosures.js';
 
 const SITE_ORIGIN = 'https://www.khanhouse.co.kr';
 const OFFICE_NAME = '칸공인중개사';
@@ -73,7 +73,7 @@ function money(value) {
 }
 
 export function formatListingMaintenance(value) {
-  const raw = text(value);
+  const raw = normalizeMaintenanceText(value);
   if (!raw) return '';
   // 입력 값이 이미 '관리비 10만원 별도'이면 중복 접두어를 붙이지 않습니다.
   if (raw.startsWith('관리비')) return raw;
@@ -341,7 +341,7 @@ export default async function handler(req, res) {
     const { data: property, error } =
       await supabase
         .from('properties')
-        .select('id,listing_number,listing_type,title,category,trade_type,address,badges,deposit,rent,maintenance_fee,sale_price,area,land_area,building_area,building_name,floor_info,direction,parking,move_in,approval_date,main_use,room_bath,structure,elevator,summary,description,maintenance_includes,location_description,recommended_for,legal_notice,photos,map_image,map_link,convenience,safety,education,is_featured,status,availability_status,review_state,updated_at,created_at')
+        .select([...new Set(('id,listing_number,listing_type,title,category,trade_type,address,badges,deposit,rent,maintenance_fee,sale_price,area,land_area,building_area,building_name,floor_info,direction,parking,move_in,approval_date,main_use,room_bath,structure,elevator,summary,description,maintenance_includes,location_description,recommended_for,legal_notice,photos,map_image,map_link,convenience,safety,education,is_featured,status,availability_status,review_state,updated_at,created_at,'+PUBLIC_AD_FACT_COLUMNS).split(','))].join(','))
         .eq('id', id)
         .eq('status', 'published')
         .eq('availability_status', 'active')
@@ -358,7 +358,7 @@ export default async function handler(req, res) {
     const canonical =
       `${SITE_ORIGIN}/listing/${encodeURIComponent(id)}`;
 
-    if (!property) {
+    if (!property || !canDisplayPublicAd(property)) {
       const notFoundTitle =
         `매물을 찾을 수 없습니다 | ${OFFICE_NAME}`;
 

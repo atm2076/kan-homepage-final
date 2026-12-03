@@ -1,5 +1,6 @@
 import { SEO_LANDING_PAGES, matchesSeoLanding } from '../src/seoLandingConfig.js';
 import { createClient } from '@supabase/supabase-js';
+import { canDisplayPublicAd, PUBLIC_AD_FACT_COLUMNS } from '../src/publicLegalDisclosures.js';
 
 const SITE_ORIGIN = 'https://www.khanhouse.co.kr';
 const PAGE_SIZE = 1000;
@@ -35,7 +36,7 @@ export default async function handler(req, res) {
     for (let from = 0; ; from += PAGE_SIZE) {
       const { data, error } = await supabase
         .from('properties')
-        .select('id,address,category,property_type,trade_type,title,status,availability_status,review_state,ad_visibility,updated_at')
+        .select([...new Set(('id,address,category,property_type,trade_type,title,status,availability_status,review_state,ad_visibility,updated_at,'+PUBLIC_AD_FACT_COLUMNS).split(','))].join(','))
         .eq('status', 'published')
         .eq('availability_status', 'active')
         .eq('review_state', 'approved')
@@ -47,7 +48,7 @@ export default async function handler(req, res) {
         throw error;
       }
 
-      properties.push(...(data || []));
+      properties.push(...(data || []).filter(canDisplayPublicAd));
 
       if (!data || data.length < PAGE_SIZE) {
         break;

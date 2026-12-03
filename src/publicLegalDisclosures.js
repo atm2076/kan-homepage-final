@@ -16,6 +16,28 @@ const money = value => {
   return /\d/u.test(t) && /억|만\s*원|원/u.test(t) ? t : '';
 };
 const list = (...values) => [...new Set(values.flatMap(v => Array.isArray(v) ? v : clean(v).split(/[\n,]+/u)).map(clean).filter(Boolean))];
+// Normalize only existing facts. Never invent a missing area or compass direction.
+export function normalizeRecordedDirection(p = {}) {
+  const raw = known(p.direction);
+  if (!/^(?:남동향|남서향|북동향|북서향|동향|서향|남향|북향)$/u.test(raw)) return raw;
+  const basis = first(p.direction_basis,p.direction_base,p.direction_standard);
+  if (basis) return raw+' / '+basis;
+  const roomRental = /^(원룸|미니투룸|미투|투룸)(?:\s+(?:월세|전세|반전세|임대|단기임대|단기))?$/u.test(clean(p.category))
+    && !clean(p.trade_type).includes('매매')
+    && (!known(p.main_use) || /단독주택|다가구주택|다중주택/u.test(clean(p.main_use)));
+  return roomRental ? raw+' / 방 기준' : raw;
+}
+export function normalizeRecordedArea(p = {}) {
+  return area(p.exclusive_area)||area(p.area);
+}
+export function normalizeMaintenanceText(value) {
+  return clean(value).replace(/^(?:관리비\s*)+/u,'관리비 ').replace(/(?:별도\s*){2,}/gu,'별도 ').trim();
+}
+export function canDisplayPublicAd(p = {}) {
+  return publicLegalDisclosures(p).missing.length === 0;
+}
+// Existing columns shared by public homepage and SEO routes.
+export const PUBLIC_AD_FACT_COLUMNS = 'category,trade_type,address,deposit,rent,sale_price,area,land_area,main_use,floor_info,total_floor_info,floor_count,room_bath,parking,direction,move_in,approval_date,maintenance_fee,maintenance_includes,legal_notice';
 const landKinds = /^(전|답|과수원|목장용지|임야|광천지|염전|대|대지|공장용지|학교용지|주차장|주유소용지|창고용지|도로|철도용지|제방|하천|구거|유지|양어장|수도용지|공원|체육용지|유원지|종교용지|사적지|묘지|잡종지)$/u;
 const office = [
   ['중개사무소 명칭','칸공인중개사사무소'],
@@ -69,9 +91,9 @@ export function publicLegalDisclosures(p = {}) {
     add(nonHousing?'화장실 수':'욕실 수',/^\d+$/u.test(baths)?baths+'개':'');
     const pk = clean(p.parking);
     const all = pk.match(/(?:^|\/\s*)총\s*(\d+)\s*대/u)?.[1];
-    const per = pk.match(/세대\s*당\s*(\d+(?:\.\d+)?)\s*대/u)?.[1];
+    const per = pk.match(/(?:세대|호실)\s*당\s*(\d+(?:\.\d+)?)\s*대/u)?.[1];
     add('주차대수',[all !== undefined ? '총 '+all+'대':'',per !== undefined ? '세대당 '+per+'대':''].filter(Boolean).join(' / '));
-    const dir = known(p.direction).match(/^(동향|서향|남향|북향|남동향|남서향|북동향|북서향)(?:\s*[/,(]?\s*(.*?기준)\s*\)?)?$/u);
+    const dir = normalizeRecordedDirection(p).match(/^(동향|서향|남향|북향|남동향|남서향|북동향|북서향)(?:\s*[/,(]?\s*(.*?기준)\s*\)?)?$/u);
     const basis = first(p.direction_basis,p.direction_base,p.direction_standard,dir?.[2]);
     const validBasis = nonHousing ? /^(주출입구|주된 출입구|주 출입구)\s*기준$/u : /^(방|주실|거실|안방|침실)\s*기준$/u;
     add('방향',dir&&validBasis.test(basis)?dir[1]+'('+basis+')':'');
@@ -79,7 +101,7 @@ export function publicLegalDisclosures(p = {}) {
     const date = known(p.approval_date);
     const dm = date.match(/^(\d{4})[-./년]\s*(\d{1,2})[-./월]\s*(\d{1,2})/u);
     add('사용승인일',dm ? dm[1]+'년 '+Number(dm[2])+'월 '+Number(dm[3])+'일':date);
-    const rawFee = known(p.maintenance_fee);
+    const rawFee = known(normalizeMaintenanceText(p.maintenance_fee));
     const fee = /^(\d+(?:\.\d+)?)$/u.test(rawFee) ? '월 '+rawFee+'만원' : rawFee.replace(/^관리비\s*/u,'').replace(/\s*\(포함\s*항목\s*:[\s\S]*$/u,'').trim();
     const feeValid = /없음|미부과/u.test(fee) || /\d/u.test(fee) && /만원|원/u.test(fee);
     add('관리비',feeValid ? (/없음|미부과|월/u.test(fee)?fee:'월 '+fee):'',!nonHousing);

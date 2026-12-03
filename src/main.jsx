@@ -4,7 +4,7 @@ import { supabase, isSupabaseReady } from './supabaseClient';
 import GumiVacancyImport from './GumiVacancyImport';
 import AIConsultation, { AIConsultationCallout, ViewingRequestsAdmin, openAiConsultation } from './AIConsultation';
 import './styles.css';
-import { publicLegalDisclosures } from './publicLegalDisclosures.js';
+import { publicLegalDisclosures, canDisplayPublicAd, normalizeRecordedDirection, normalizeRecordedArea, normalizeMaintenanceText } from './publicLegalDisclosures.js';
 
 // 직원 등록 화면은 변경 전 한 화면 간단등록 양식으로 고정합니다.
 // 10단계 위저드는 기록으로 남겨두되 직원에게 표시하지 않습니다.
@@ -482,25 +482,14 @@ function recordedAdValue(value) {
   return /^(?:확인\s*필요|계약\s*전\s*확인|미확인|미입력|확인중|[-–])(?:\s*[/,].*)?$/u.test(text) ? '' : text;
 }
 function recordedAdArea(property = {}) {
-  const raw = recordedAdValue(property.area) || recordedAdValue(property.exclusive_area);
-  return /^\d[\d,]*(?:\.\d+)?$/u.test(raw) ? raw + '㎡' : raw;
+  return normalizeRecordedArea(property);
 }
 function recordedAdDirection(property = {}) {
-  const raw = recordedAdValue(property.direction);
-  const plain = /^(?:남동향|남서향|북동향|북서향|동향|서향|남향|북향)$/u.test(raw);
-  if (!plain) return raw;
-  const explicit = recordedAdValue(property.direction_basis || property.direction_base || property.direction_standard);
-  if (explicit) return raw + ' / ' + explicit;
-  // Office standard for existing recorded directions of room rentals only.
-  // Never infer a missing compass direction or apply the room standard to other buildings.
-  const roomRental = /^(원룸|미니투룸|미투|투룸)(?:\s+(?:월세|전세|반전세|임대|단기임대|단기))?$/u.test(String(property.category || '').trim())
-    && !String(property.trade_type || '').includes('매매')
-    && (!property.main_use || /단독주택|다가구주택|다중주택/u.test(String(property.main_use)));
-  return roomRental ? raw + ' / 방 기준' : raw;
+  return normalizeRecordedDirection(property);
 }
 
 function toPublicProperty(property = {}) {
-  const clean = { ...property, area: recordedAdArea(property), direction: recordedAdDirection(property) };
+  const clean = { ...property, area: recordedAdArea(property), direction: recordedAdDirection(property), maintenance_fee: normalizeMaintenanceText(property.maintenance_fee) };
   PRIVATE_PROPERTY_KEYS.forEach((key) => {
     delete clean[key];
   });
@@ -523,7 +512,7 @@ function normalizePropertyRecord(property = {}) {
 }
 
 function toPublicProperties(list = []) {
-  return list.map((item) => toPublicProperty(normalizePropertyRecord(item)));
+  return list.filter(canDisplayPublicAd).map((item) => toPublicProperty(normalizePropertyRecord(item)));
 }
 
 function findDuplicateProperty(target, list = [], ignoreId) {
@@ -1036,14 +1025,14 @@ function normalizeManwon(value) {
 }
 
 function getMaintenanceInfo(value) {
-  const raw = String(value || '').trim();
+  const raw = normalizeMaintenanceText(value);
   if (!raw) return { display: '관리비 확인 필요', includedItems: [] };
 
   const itemMatch = raw.match(/포함 항목:\s*([^)]+)/);
   const includedItems = itemMatch
     ? itemMatch[1].split(',').map((item) => item.trim()).filter(Boolean)
     : [];
-  const display = raw.replace(/\s*\(포함 항목:[^)]+\)/, '').trim();
+  const display = raw.replace(/\s*\(포함 항목:[^)]+\)/, '').replace(/^관리비\s*/u, '').trim();
 
   return { display: display || raw, includedItems };
 }
@@ -1316,7 +1305,7 @@ function matchesCustomerFilters(item, keyword, category, filters, dealMode = DEA
 function formatMaintenanceFee(value) {
   const { display } = getMaintenanceInfo(value);
   if (!display) return '관리비 확인 필요';
-  if (display.startsWith('관리비 ')) return display.replace(/^관리비\s+/, '관리비 ');
+  if (display.startsWith('관리비 ')) return normalizeMaintenanceText(display);
   if (display === '관리비 포함' || display === '관리비 없음' || display === '관리비 확인 필요') return display;
   if (display.includes('포함')) return '관리비 포함';
   if (display.includes('없음')) return '관리비 없음';
@@ -1588,12 +1577,13 @@ requestAnimationFrame(() => {
     if (fetchError) throw fetchError;
 
     const latestPublished = dedupePublicProperties(toPublicProperties(data || []));
-    const publishedIds = new Set(latestPublished.map((item) => String(item.id)));
 
-    setProperties((current) => [
-      ...latestPublished,
-      ...current.filter((item) => !isPublicMapProperty(item) && !publishedIds.has(String(item.id)))
-    ]);
+    // Preserve raw admin data, including listings withheld by the advertising check.
+    setProperties((current) => {
+      const merged = new Map(current.map(item => [String(item.id), item]));
+      for (const item of data || []) merged.set(String(item.id), { ...merged.get(String(item.id)), ...item });
+      return [...merged.values()];
+    });
 
     return latestPublished;
   }
@@ -1710,7 +1700,7 @@ setListingId(String(property.id));
         if (fetchError) {
           setDetailError(fetchError.message);
           setDetailProperty(null);
-        } else if (!data) {
+        } else if (!data || !canDisplayPublicAd(data)) {
           setDetailError('공개된 매물 정보를 찾을 수 없습니다.');
           setDetailProperty(null);
         } else {
@@ -2518,7 +2508,8 @@ function isPublicMapProperty(property = {}) {
     availability === 'active' &&
     reviewState === 'approved' &&
     !['비공개', '광고중지', '숨김'].includes(visibility) &&
-    !/계약완료|삭제|숨김|비공개/u.test(contractStatus)
+    !/계약완료|삭제|숨김|비공개/u.test(contractStatus) &&
+    canDisplayPublicAd(property)
   );
 }
 
@@ -3979,9 +3970,9 @@ const infoRows = isSaleProperty
   ? [
       ['소재지', property.address || '계약 전 확인'],
       ['거래유형', property.trade_type || '매매'],
-      ['매물종류', property.category || '계약 전 확인'],
+      ['매물종류', property.main_use ? `${property.main_use} (${property.category || property.main_use})` : property.category || '계약 전 확인'],
 
-      ['매매가', property.sale_price || property.deposit || '계약 전 확인'],
+      ['매매가', normalizeManwon(property.sale_price || property.deposit) || '계약 전 확인'],
       ['융자금', property.loan_amount || '계약 전 확인'],
       ['보증금 총액', property.total_deposit || '계약 전 확인'],
       ['실인수가', property.acquisition_price || '계약 전 확인'],
@@ -4000,17 +3991,17 @@ const infoRows = isSaleProperty
       ['임대중 세대수', property.rented_units || '계약 전 확인'],
       ['공실 수', property.vacant_units || '계약 전 확인'],
       ['주차', property.parking || '계약 전 확인'],
-      ['난방', heatingText || '계약 전 확인'],
-      ['엘리베이터', property.elevator || '계약 전 확인'],
+      ...(recordedAdValue(heatingText) ? [['난방', heatingText]] : []),
+      ...(recordedAdValue(property.elevator) ? [['엘리베이터', property.elevator]] : []),
       ['사용승인일', property.approval_date || '계약 전 확인'],
-      ['구조', property.structure || '계약 전 확인'],
+      ...(recordedAdValue(property.structure) ? [['구조', property.structure]] : []),
     ]
   : [
       ['소재지', property.address || '계약 전 확인'],
       ['거래유형', property.trade_type || '계약 전 확인'],
-      ['매물종류', property.category || '계약 전 확인'],
-      ['보증금', property.deposit || '계약 전 확인'],
-      ['월세', property.rent || '계약 전 확인'],
+      ['매물종류', property.main_use ? `${property.main_use} (${property.category || property.main_use})` : property.category || '계약 전 확인'],
+      ['보증금', recordedAdValue(property.deposit) ? normalizeManwon(property.deposit) : '계약 전 확인'],
+      ...(property.trade_type === '전세' ? [] : [['월세', recordedAdValue(property.rent) ? normalizeManwon(property.rent) : '계약 전 확인']]),
       ['관리비', maintenanceInfo.display || '계약 전 확인'],
       ...(maintenanceInfo.includedItems.length ? [['관리비 포함 항목', maintenanceInfo.includedItems.join(', ')]] : []),
       ['면적', property.area || '계약 전 확인'],
@@ -4018,11 +4009,11 @@ const infoRows = isSaleProperty
       ['방/욕실', property.room_bath || '계약 전 확인'],
       ['방향', property.direction || '계약 전 확인'],
       ['주차', property.parking || '계약 전 확인'],
-      ['난방', heatingText || '계약 전 확인'],
-      ['엘리베이터', property.elevator || '계약 전 확인'],
+      ...(recordedAdValue(heatingText) ? [['난방', heatingText]] : []),
+      ...(recordedAdValue(property.elevator) ? [['엘리베이터', property.elevator]] : []),
       ['입주가능일', property.move_in || '계약 전 확인'],
       ['사용승인일', property.approval_date || '계약 전 확인'],
-      ['구조', property.structure || '계약 전 확인'],
+      ...(recordedAdValue(property.structure) ? [['구조', property.structure]] : []),
     ];
   return (
     <section id="property-detail" className="detail-platform">
@@ -4819,6 +4810,9 @@ const aiAuditRows = (properties || []).map((property) => {
   if (!hasCoordinates) critical.push('지도좌표');
   if (photoCount === 0) critical.push('사진');
   else if (photoCount < 3) warning.push('사진 3장 미만');
+  for (const field of publicLegalDisclosures(property).missing) {
+    if (!critical.includes(field)) critical.push(field);
+  }
   if (!recordedAdArea(property)) warning.push('면적');
   if (!clean(property.floor_info)) warning.push('층수');
   const adDirection = recordedAdDirection(property);
