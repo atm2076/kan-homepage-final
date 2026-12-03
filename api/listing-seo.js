@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
+import { publicLegalDisclosures } from '../src/publicLegalDisclosures.js';
 
 const SITE_ORIGIN = 'https://www.khanhouse.co.kr';
 const OFFICE_NAME = '칸공인중개사';
@@ -262,24 +263,8 @@ function makeSnapshot(
         property.maintenance_fee ? formatListingMaintenance(property.maintenance_fee) : ''
       ].filter(Boolean).join(' / ');
 
-  const rows = [
-    ['매물번호', property.listing_number],
-    ['소재지', property.address],
-    ['매물종류', property.category],
-    ['거래형태', property.trade_type],
-    ['가격', priceText],
-    ['면적', property.area],
-    [
-      '층수',
-      property.total_floor_info ||
-      property.floor_info
-    ],
-    ['방/욕실', property.room_bath],
-    ['방향', property.direction],
-    ['주차', property.parking],
-    ['입주가능일', property.move_in],
-    ['사용승인일', property.approval_date]
-  ].filter(([, value]) => text(value));
+  const disclosure = publicLegalDisclosures(property);
+  const rows = [['매물번호', property.listing_number], ...disclosure.rows].filter(([, value]) => text(value));
 
   const displayTitle = title.replace(
     /\s*\|\s*칸공인중개사\s*$/u,
@@ -296,6 +281,9 @@ function makeSnapshot(
     image
       ? `  <img src="${escapeHtml(image)}" alt="${escapeHtml(displayTitle)}" />`
       : '',
+    '  <h2>중개대상물 표시·광고 사항</h2>',
+    disclosure.missing.length ? `  <p>미확인 표시사항: ${escapeHtml(disclosure.missing.join(', '))}</p>` : '',
+    text(property.legal_notice) ? `  <p>${escapeHtml(property.legal_notice)}</p>` : '',
     '  <dl>',
     ...rows.flatMap(([label, value]) => [
       `    <dt>${escapeHtml(label)}</dt>`,
