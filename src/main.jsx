@@ -476,8 +476,31 @@ function getPropertyDuplicateKey(property = {}) {
   return `${parts.address}|${parts.unit}|${parts.category}|${parts.tradeType}`;
 }
 
+// Normalize recorded advertisement facts only; room-type suggestions are never public facts.
+function recordedAdValue(value) {
+  const text = String(value ?? '').trim();
+  return /^(?:확인\s*필요|계약\s*전\s*확인|미확인|미입력|확인중|[-–])(?:\s*[/,].*)?$/u.test(text) ? '' : text;
+}
+function recordedAdArea(property = {}) {
+  const raw = recordedAdValue(property.area) || recordedAdValue(property.exclusive_area);
+  return /^\d[\d,]*(?:\.\d+)?$/u.test(raw) ? raw + '㎡' : raw;
+}
+function recordedAdDirection(property = {}) {
+  const raw = recordedAdValue(property.direction);
+  const plain = /^(?:남동향|남서향|북동향|북서향|동향|서향|남향|북향)$/u.test(raw);
+  if (!plain) return raw;
+  const explicit = recordedAdValue(property.direction_basis || property.direction_base || property.direction_standard);
+  if (explicit) return raw + ' / ' + explicit;
+  // Office standard for existing recorded directions of room rentals only.
+  // Never infer a missing compass direction or apply the room standard to other buildings.
+  const roomRental = /^(원룸|미니투룸|미투|투룸)(?:\s+(?:월세|전세|반전세|임대|단기임대|단기))?$/u.test(String(property.category || '').trim())
+    && !String(property.trade_type || '').includes('매매')
+    && (!property.main_use || /단독주택|다가구주택|다중주택/u.test(String(property.main_use)));
+  return roomRental ? raw + ' / 방 기준' : raw;
+}
+
 function toPublicProperty(property = {}) {
-  const clean = { ...property };
+  const clean = { ...property, area: recordedAdArea(property), direction: recordedAdDirection(property) };
   PRIVATE_PROPERTY_KEYS.forEach((key) => {
     delete clean[key];
   });
@@ -3004,7 +3027,7 @@ maps.Event.trigger(map, 'resize');
             .then(({ data, error: boundsError }) => {
               if (boundsError || !data) return localItems;
               return dedupeMapItems(
-                data
+                toPublicProperties(data)
                   .filter(isPublicMapProperty)
                   .filter((property) => matchesCustomerFilters(property, keyword, category, filters, dealMode))
                   .map((property, index) => {
@@ -3971,6 +3994,7 @@ const infoRows = isSaleProperty
       ['대지면적', property.land_area || '계약 전 확인'],
       ['연면적', property.building_area || '계약 전 확인'],
       ['총층', getPublicFloorInfo(property.floor_info) || '계약 전 확인'],
+      ['방향', recordedAdDirection(property) || '계약 전 확인'],
       ['세대현황', property.room_bath || '계약 전 확인'],
       ['총 세대수', property.total_units || '계약 전 확인'],
       ['임대중 세대수', property.rented_units || '계약 전 확인'],
@@ -4795,9 +4819,11 @@ const aiAuditRows = (properties || []).map((property) => {
   if (!hasCoordinates) critical.push('지도좌표');
   if (photoCount === 0) critical.push('사진');
   else if (photoCount < 3) warning.push('사진 3장 미만');
-  if (!clean(property.area)) warning.push('면적');
+  if (!recordedAdArea(property)) warning.push('면적');
   if (!clean(property.floor_info)) warning.push('층수');
-  if (!clean(property.direction) || clean(property.direction).includes('확인필요')) warning.push('방향');
+  const adDirection = recordedAdDirection(property);
+  if (!adDirection) warning.push('방향');
+  else if (!/기준/u.test(adDirection)) warning.push('방향 기준');
   if (!isSale && !clean(property.move_in)) warning.push('입주일');
   if (!clean(property.summary)) warning.push('한줄요약');
 
