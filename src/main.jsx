@@ -9400,8 +9400,7 @@ const facebookText = [facebookAd.title, facebookAd.body].filter(Boolean).join('\
                       const warningMessage =
                         `블로그 자동작성 주의: ${blogAd.warnings.join(' / ')}`;
                       setStatus(warningMessage);
-                      window.alert(warningMessage);
-                      return;
+                      if (!window.confirm(`${warningMessage}\n\n누락사항을 수정하기 위한 블로그 초안을 열겠습니까? 실제 게시 전 반드시 확인·보완하세요.`)) return;
                     }
                     let popupWarning = '';
                     try {
@@ -10757,9 +10756,11 @@ function getBlogMaintenanceBreakdown(normalized) {
       .replace(/^[\s:·,\-–—()]+|[\s:·,\-–—()]+$/gu, '').trim();
     return label && amountManwon > 0 ? { label, amountManwon } : null;
   });
-  if (breakdown.some((item) => !item)) return [];
-  const sum = breakdown.reduce((amount, item) => amount + item.amountManwon, 0);
-  return Math.abs(sum - total) < 0.0001 ? breakdown : [];
+  const undisclosed = items.some((item) => item === '임대인 세부내역 미제공');
+  if (!undisclosed && breakdown.some((item) => !item)) return [];
+  const known = breakdown.filter(Boolean);
+  const sum = known.reduce((amount, item) => amount + item.amountManwon, 0);
+  return (undisclosed ? sum <= total + 0.0001 : Math.abs(sum - total) < 0.0001) ? known : [];
 }
 
 function validateNaverBlogAd({ body, normalized }) {
@@ -10861,7 +10862,12 @@ function validateNaverBlogAd({ body, normalized }) {
   if (
     !normalized.is_sale &&
     maintenanceAmount >= 10 &&
-    maintenanceBreakdown.length === 0
+    maintenanceBreakdown.length === 0 &&
+    (!normalized.maintenance_includes.some((item) => normalizeBlogText(item) === '임대인 세부내역 미제공') ||
+      normalized.maintenance_includes.reduce((sum, item) => {
+        const match = normalizeBlogText(item).match(/(\d+(?:\.\d+)?)\s*(?:만원|만\s*원|원)/u);
+        return sum + (match ? parseBlogMaintenanceAmountManwon(match[0]) : 0);
+      }, 0) > maintenanceAmount + 0.0001)
   ) {
     warnings.push(
       '관리비가 월 10만원 이상이면 항목별 금액과 합계 확인이 필요합니다.'
@@ -11000,9 +11006,10 @@ function buildNaverBlogAd(property) {
     data.elevator && !/확인\s*필요/u.test(data.elevator) ? `엘리베이터: ${data.elevator}` : ''
   ];
   const maintenanceBreakdown = getBlogMaintenanceBreakdown(data);
-  const maintenanceBreakdownText = maintenanceBreakdown
-    .map((item) => `${item.label} 월 ${formatBlogMaintenanceAmount(item.amountManwon)}`)
-    .join(', ');
+  const maintenanceBreakdownText = [
+    ...maintenanceBreakdown.map((item) => `${item.label} 월 ${formatBlogMaintenanceAmount(item.amountManwon)}`),
+    data.maintenance_includes.some((item) => normalizeBlogText(item) === '임대인 세부내역 미제공') ? '임대인 세부내역 미제공' : ''
+  ].filter(Boolean).join(', ');
   const conditionLines = data.is_sale
     ? [
         data.sale_price ? `매매가: ${moneyText(data.sale_price)}` : '',
