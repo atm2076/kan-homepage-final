@@ -227,21 +227,25 @@ async function getShellHtml() {
   const deploymentOrigin = process.env.VERCEL_URL
     ? `https://${process.env.VERCEL_URL}`
     : SITE_ORIGIN;
-
-  const response = await fetch(`${deploymentOrigin}/`, {
-    headers: {
-      'User-Agent': 'KhanListingSEO/1.0'
-    },
-    cache: 'no-store'
-  });
-
-  if (!response.ok) {
-    throw new Error(
-      `기본 HTML 조회 실패: ${response.status}`
-    );
+  // Protected deployment URLs may redirect to a Vercel sign-in page.
+  // Use the current build when accessible, otherwise the public site.
+  for (const origin of new Set([deploymentOrigin, SITE_ORIGIN])) {
+    try {
+      const response = await fetch(`${origin}/`, {
+        headers: { 'User-Agent': 'KhanListingSEO/1.0' },
+        cache: 'no-store',
+        redirect: 'manual'
+      });
+      if (!response.ok || !/text\/html/iu.test(response.headers.get('content-type') || '')) continue;
+      const html = await response.text();
+      const hasAppRoot = /<div\s+id=["']root["']\s*>\s*<\/div>/iu.test(html);
+      const hasAppEntry = /<script\b[^>]*\bsrc=["']\/(?:assets\/[^"']+\.js|src\/main\.jsx)["'][^>]*>/iu.test(html);
+      if (hasAppRoot && hasAppEntry) return html;
+    } catch {
+      // Retry only against the known public site, never an authentication URL.
+    }
   }
-
-  return response.text();
+  throw new Error('정상 홈페이지 HTML을 확인할 수 없습니다.');
 }
 
 function makeSnapshot(
@@ -525,6 +529,7 @@ export default async function handler(req, res) {
       error
     );
 
+    res.setHeader('Cache-Control', 'no-store');
     res.setHeader(
       'Content-Type',
       'text/plain; charset=utf-8'
