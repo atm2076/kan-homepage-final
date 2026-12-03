@@ -5766,9 +5766,7 @@ function getPublishSnapshot() {
       ].filter(Boolean).join(' / ')
     : sourceForm.parking;
 
-  const directionText = isStaffMode
-    ? `${directionChoice} / ${listingDirectionBasis(isStaffMode ? quickRoomType : (form.category || quickRoomType))}`
-    : sourceForm.direction;
+  const directionText = formatListingDirection(isStaffMode ? directionChoice : sourceForm.direction, category);
 
   const maintenanceText = isStaffMode
     ? (maintenanceType === "관리비없음" ? "관리비 없음" : maintenanceType === "확인필요" ? "관리비 확인 필요" : `관리비 ${normalizeManwon(sourceForm.maintenance_fee) || "확인 필요"} ${maintenanceType === "관리비포함" ? "포함" : "별도"}`)
@@ -6830,7 +6828,7 @@ async function deleteDuplicateProperty(property) {
     ].filter(Boolean).join(' / ');
     const storedFloorInfo = floorInfo;
     const roomBathText = quickRoomCount || quickBathCount ? `방 ${quickRoomCount || 0} / 욕실 ${quickBathCount || 0}` : '';
-    const directionText = `${directionChoice} / ${listingDirectionBasis(isStaffMode ? quickRoomType : (form.category || quickRoomType))}`;
+    const directionText = formatListingDirection(isStaffMode ? directionChoice : form.direction, isStaffMode ? quickRoomType : (form.category || quickRoomType));
     const moveInText = moveInChoice === '날짜 직접입력' ? (moveInDate || '날짜협의') : moveInChoice;
     const parkingText = [
       parkingTotal ? `총 ${parkingTotal}대` : '',
@@ -6872,6 +6870,7 @@ async function deleteDuplicateProperty(property) {
         }
             : {
           ...form,
+          direction: directionText,
           floor_info: storedFloorInfo || form.floor_info
         };
 
@@ -7840,7 +7839,7 @@ if (isStaffMode && currentStaff?.code) {
       placeholder="예: 정화조비, 건물청소비"
     />
 
-    {isStaffMode && <div className="two-cols"><Field label="전용면적(㎡, 실제 확인값)" value={form.area} onChange={(v) => updateField("area", v)} placeholder={({"원룸":"30㎡","미니투룸":"40㎡","투룸":"50㎡"})[quickRoomType] || "실제 면적"} /><Field label="건축물대장상 용도" value={form.main_use} onChange={(v) => updateField("main_use", v)} placeholder="예: 다가구주택" /></div>}
+    {(isAdminMode || isStaffMode) && <div className="two-cols"><Field label="전용면적(㎡, 실제 확인값)" value={form.area} onChange={(v) => updateField("area", v)} placeholder={({"원룸":"30㎡","미니투룸":"40㎡","투룸":"50㎡"})[quickRoomType] || "실제 면적"} /><Field label="건축물대장상 용도" value={form.main_use} onChange={(v) => updateField("main_use", v)} placeholder="예: 다가구주택" /></div>}
     <Field label="관리비 세부내역 (확인 후 입력)" value={form.maintenance_includes || ""} onChange={(v) => updateField("maintenance_includes", v)} placeholder="임대인 세부내역 미제공 또는 항목별 실제 금액" />
     <section className="quick-field-section">
       <h4>7. 층 / 호수</h4>
@@ -7870,7 +7869,7 @@ if (isStaffMode && currentStaff?.code) {
       label="11. 방향"
       value={directionChoice}
       options={DIRECTION_OPTIONS}
-      onChange={setDirectionChoice}
+      onChange={(v) => { setDirectionChoice(v); updateField('direction', formatListingDirection(v, isStaffMode ? quickRoomType : (form.category || quickRoomType))); }}
     />
     )}
     {(isAdminMode || isStaffMode) && (
@@ -8280,7 +8279,7 @@ if (isStaffMode && currentStaff?.code) {
                   />
                 </div>
                 <div className="three-cols">
-                  <Field label="방향" value={form.direction} onChange={(v) => updateField('direction', v)} placeholder="남향" />
+                  <Field label="방향" value={form.direction} onChange={(v) => { updateField('direction', v); setDirectionChoice(String(v).match(/^(남동향|남서향|북동향|북서향|동향|서향|남향|북향)/u)?.[1] || '확인필요'); }} placeholder="남향 / 방 기준" />
                   <Field label="방/욕실" value={form.room_bath} onChange={(v) => updateField('room_bath', v)} placeholder="1/1" />
                   <Field label="주차" value={form.parking} onChange={(v) => updateField('parking', v)} placeholder="8대" />
                 </div>
@@ -10626,7 +10625,7 @@ function normalizeBlogProperty(property = {}) {
   const legalUse = clean(property.main_use);
   const housing = !(/근린생활시설|판매시설|공장|창고시설|업무시설|상가|사무소|숙박시설/u.test(legalUse) && !/오피스텔|주택|기숙사|고시원/u.test(legalUse));
   const isJeonse = tradeType === '전세';
-  const areaSource = clean(property.exclusive_area || property.area || (isSale ? property.building_area || property.total_area : ''));
+  const areaSource = clean(property.area || property.exclusive_area || (isSale ? property.building_area || property.total_area : ''));
   const sqm = areaSource.match(/(\d[\d,]*(?:\.\d+)?)\s*(?:㎡|m²|m2|제곱미터)/iu);
   const legalArea = sqm ? (areaSource.startsWith('약') ? '약 ' : '') + sqm[1] + '㎡'
     : /^\d[\d,]*(?:\.\d+)?$/u.test(areaSource) ? areaSource + '㎡' : '';
@@ -10729,7 +10728,16 @@ function normalizeBlogProperty(property = {}) {
 }
 
 function listingDirectionBasis(category) {
-  return /원룸|투룸|쓰리룸|주택|아파트|빌라|오피스텔|다가구|다세대|연립/u.test(String(category || "")) ? "주실 기준" : "주출입구 기준";
+  const type = String(category || "");
+  return /원룸/u.test(type) && !/원룸건물/u.test(type) ? "방 기준" : /투룸|쓰리룸|주택|아파트|빌라|오피스텔|다가구|다세대|연립|원룸건물/u.test(type) ? "주실 기준" : "주출입구 기준";
+}
+function formatListingDirection(value, category) {
+  const raw = String(value ?? '').trim();
+  const match = raw.match(/^(남동향|남서향|북동향|북서향|동향|서향|남향|북향)(?:\s*[/()]?\s*(.*?기준)\s*\)?)?$/u);
+  if (!match) return raw;
+  const existing = match[2]?.replace(/^[\s,/(]+|[\s)]+$/gu, '');
+  const basis = listingDirectionBasis(category);
+  return match[1] + ' / ' + (existing || basis);
 }
 function listingMoney(value) {
   const t = String(value ?? "").trim();
