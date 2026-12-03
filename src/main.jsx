@@ -4958,7 +4958,7 @@ const aiAdQuickHighlights = aiAdProperty ? aiAdUnique([
 const aiAdLegalPropertyType = aiAdProperty
   ? cleanAiAdText(aiAdProperty.legal_property_type || aiAdProperty.main_use || aiAdProperty.category)
   : '';
-const aiAdArea = aiAdProperty ? cleanAiAdText(aiAdProperty.exclusive_area || aiAdProperty.area) : '';
+const aiAdArea = aiAdProperty ? cleanAiAdText(aiAdBlogSource?.normalized.legal_area || aiAdProperty.area || aiAdProperty.exclusive_area) : '';
 const aiAdFloorInfo = aiAdProperty ? cleanAiAdText(aiAdProperty.floor_info) : '';
 const aiAdFloorMatch = aiAdFloorInfo.match(/([^/]+)\/([^/]+)/u);
 const aiAdCurrentFloor = aiAdProperty ? aiAdFormatUnit(
@@ -10946,7 +10946,24 @@ function validateNaverBlogAd({ body, normalized }) {
 }
 
 function buildNaverBlogAd(property) {
-  const data = normalizeBlogProperty(property);
+  const source = property && typeof property === 'object' ? property : {};
+  const defaults = listingEntryDefaults(source, source.category, source.trade_type || source.tradeType);
+  const present = value => {
+    const t = normalizeBlogText(value);
+    return t && !/^(?:확인\s*필요|계약\s*전\s*확인|미확인|미입력|확인중|[-–])(?:\s*[/,].*)?$/u.test(t) ? t : '';
+  };
+  // Use stored facts first. Missing room-rental fields receive draft suggestions only.
+  const recordedArea = present(source.area) || present(source.exclusive_area);
+  const recordedDirection = present(source.direction);
+  const proposedArea = !recordedArea ? defaults.area : '';
+  const proposedDirection = !recordedDirection ? defaults.direction : '';
+  const draft = {
+    ...source,
+    ...(recordedArea || proposedArea ? {area: recordedArea || proposedArea} : {}),
+    ...(proposedDirection ? {direction: proposedDirection, direction_basis: '방 기준'} : {}),
+    ...(recordedDirection && !source.direction_basis && !source.direction_base && !source.direction_standard ? {direction: formatListingDirection(recordedDirection, source.category, source.main_use)} : {})
+  };
+  const data = normalizeBlogProperty(draft);
   const moneyText = (value) => {
     const text = normalizeBlogText(value);
     if (!text) return '';
@@ -11187,6 +11204,8 @@ function buildNaverBlogAd(property) {
     .slice(0, 12)
     .map((tag) => `#${tag}`).join(' ');
   const warnings = validateNaverBlogAd({ body, normalized: data });
+  const proposed = [proposedArea && '면적 ' + proposedArea, proposedDirection && '방향 남향(방 기준)'].filter(Boolean);
+  if (proposed.length) warnings.push('기본값 실제 매물 확인 필요: ' + proposed.join(', '));
   const missingFields = warnings
     .filter((warning) => warning.startsWith('게시 전 확인 필요:'))
     .flatMap((warning) => warning.replace('게시 전 확인 필요:', '')
