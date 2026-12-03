@@ -1,5 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
-import { publicLegalDisclosures, canDisplayPublicAd, normalizeMaintenanceText, PUBLIC_AD_FACT_COLUMNS } from '../src/publicLegalDisclosures.js';
+import { publicLegalDisclosures, recoverRentalFacts, normalizeMaintenanceText, PUBLIC_AD_FACT_COLUMNS } from '../src/publicLegalDisclosures.js';
 
 const SITE_ORIGIN = 'https://www.khanhouse.co.kr';
 const OFFICE_NAME = '칸공인중개사';
@@ -338,7 +338,7 @@ export default async function handler(req, res) {
       }
     );
 
-    const { data: property, error } =
+    const { data: rawProperty, error } =
       await supabase
         .from('properties')
         .select([...new Set(('id,listing_number,listing_type,title,category,trade_type,address,badges,deposit,rent,maintenance_fee,sale_price,area,land_area,building_area,building_name,floor_info,direction,parking,move_in,approval_date,main_use,room_bath,structure,elevator,summary,description,maintenance_includes,location_description,recommended_for,legal_notice,photos,map_image,map_link,convenience,safety,education,is_featured,status,availability_status,review_state,updated_at,created_at,'+PUBLIC_AD_FACT_COLUMNS).split(','))].join(','))
@@ -353,12 +353,13 @@ export default async function handler(req, res) {
       throw error;
     }
 
+    const property = rawProperty ? recoverRentalFacts(rawProperty) : null;
     const shellHtml = await getShellHtml();
 
     const canonical =
       `${SITE_ORIGIN}/listing/${encodeURIComponent(id)}`;
 
-    if (!property || !canDisplayPublicAd(property)) {
+    if (!property) {
       const notFoundTitle =
         `매물을 찾을 수 없습니다 | ${OFFICE_NAME}`;
 

@@ -17,6 +17,49 @@ const money = value => {
 };
 const list = (...values) => [...new Set(values.flatMap(v => Array.isArray(v) ? v : clean(v).split(/[\n,]+/u)).map(clean).filter(Boolean))];
 // Normalize only existing facts. Never invent a missing area or compass direction.
+// Recover facts from explicit labels in the same property's saved text.
+function recordedLabel(p, labels) {
+  const values = [];
+  for (const source of [p.legal_notice,p.description,p.summary]) {
+    for (const line of clean(source).split(/\r?\n/u)) {
+      const match = line.match(/^\s*(?:[-•*]\s*)?([^:：]+)\s*[:：]\s*(.+?)\s*$/u);
+      if (match && labels.includes(match[1].trim()) && known(match[2])) values.push(known(match[2]));
+    }
+  }
+  const unique = [...new Set(values)];
+  return unique.length === 1 ? unique[0] : '';
+}
+export function recoverRentalFacts(p = {}) {
+  const result = {...p};
+  if (!/월세|전세|임대|단기|반전세/u.test(clean(p.trade_type))) return result;
+  const fill = (key, labels, validate = v=>v) => {
+    if (known(result[key])) return;
+    const value = recordedLabel(p,labels);
+    if (value && validate(value)) result[key]=value;
+  };
+  fill('area',['전용면적','전유면적'],area);
+  fill('direction',['방향'],v=>/^(?:남동향|남서향|북동향|북서향|동향|서향|남향|북향)(?:\s*[/,(]?\s*(?:방|거실|안방|침실|주실|주출입구|주된 출입구)\s*기준\s*\)?)?$/u.test(v));
+  fill('main_use',['주용도','건축물 용도','중개대상물 종류'],v=>/^(?:단독주택|다가구주택|다중주택|공동주택|다세대주택|연립주택|아파트|오피스텔|업무시설|제[12]종 근린생활시설|근린생활시설|공장|창고시설|판매시설)(?:\s*\([^)]+\))?$/u.test(v));
+  fill('approval_date',['사용승인일'],v=>/^\d{4}[-./년]\s*\d{1,2}[-./월]\s*\d{1,2}/u.test(v));
+  fill('move_in',['입주가능일','입주 가능일']);
+  fill('parking',['총주차대수','총 주차대수'],v=>/^(?:총\s*)?\d+\s*대$/u.test(v));
+  if (known(result.parking) && /^\d+\s*대$/u.test(result.parking) && !known(p.parking)) result.parking='총 '+result.parking;
+  fill('room_bath',['방/욕실','방 / 욕실','방/화장실'],v=>/\d+.*\/.*\d+/u.test(v));
+  fill('maintenance_fee',['관리비'],v=>/^\s*(?:월\s*)?\d[\d,]*(?:\.\d+)?\s*(?:만원|원)(?:\s*(?:별도|포함))?$/u.test(v)||/^(?:없음|미부과)$/u.test(v));
+  if (!known(result.maintenance_includes)) {
+    const includes=recordedLabel(p,['관리비 포함 항목','관리비 세부내역','관리비 세부 내역']);
+    if (includes) result.maintenance_includes=includes;
+  }
+  if (!known(result.floor_info)) {
+    const current=recordedLabel(p,['해당 층','해당층','층수']);
+    if (/^(?:지하\s*)?\d+\s*층$/u.test(current)) result.floor_info=current;
+  }
+  if (!known(result.total_floor_info)) {
+    const total=recordedLabel(p,['총층수','총 층수']);
+    if (/^(?:총\s*|지상\s*)?\d+\s*층$/u.test(total)) result.total_floor_info=total;
+  }
+  return result;
+}
 export function normalizeRecordedDirection(p = {}) {
   const raw = known(p.direction);
   if (!/^(?:남동향|남서향|북동향|북서향|동향|서향|남향|북향)$/u.test(raw)) return raw;
@@ -37,7 +80,7 @@ export function canDisplayPublicAd(p = {}) {
   return publicLegalDisclosures(p).missing.length === 0;
 }
 // Existing columns shared by public homepage and SEO routes.
-export const PUBLIC_AD_FACT_COLUMNS = 'category,trade_type,address,deposit,rent,sale_price,area,land_area,main_use,floor_info,total_floor_info,floor_count,room_bath,parking,direction,move_in,approval_date,maintenance_fee,maintenance_includes,legal_notice';
+export const PUBLIC_AD_FACT_COLUMNS = 'category,trade_type,address,deposit,rent,sale_price,area,land_area,main_use,floor_info,total_floor_info,floor_count,room_bath,parking,direction,move_in,approval_date,maintenance_fee,maintenance_includes,legal_notice,description,summary';
 const landKinds = /^(전|답|과수원|목장용지|임야|광천지|염전|대|대지|공장용지|학교용지|주차장|주유소용지|창고용지|도로|철도용지|제방|하천|구거|유지|양어장|수도용지|공원|체육용지|유원지|종교용지|사적지|묘지|잡종지)$/u;
 const office = [
   ['중개사무소 명칭','칸공인중개사사무소'],
@@ -47,6 +90,7 @@ const office = [
   ['연락처','010-5323-3883 / 054-474-0367']
 ];
 export function publicLegalDisclosures(p = {}) {
+  p = recoverRentalFacts(p);
   const rows = [], missing = [];
   const add = (label,value,required=true) => {
     const t = known(value);

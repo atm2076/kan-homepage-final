@@ -1,6 +1,6 @@
 import { SEO_LANDING_PAGES, matchesSeoLanding } from '../src/seoLandingConfig.js';
 import { createClient } from '@supabase/supabase-js';
-import { canDisplayPublicAd, PUBLIC_AD_FACT_COLUMNS } from '../src/publicLegalDisclosures.js';
+import { PUBLIC_AD_FACT_COLUMNS } from '../src/publicLegalDisclosures.js';
 
 const SITE_ORIGIN = 'https://www.khanhouse.co.kr';
 const PAGE_SIZE = 1000;
@@ -48,7 +48,7 @@ export default async function handler(req, res) {
         throw error;
       }
 
-      properties.push(...(data || []).filter(canDisplayPublicAd));
+      properties.push(...(data || []));
 
       if (!data || data.length < PAGE_SIZE) {
         break;

@@ -1,5 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
-import { canDisplayPublicAd, PUBLIC_AD_FACT_COLUMNS } from '../src/publicLegalDisclosures.js';
+import { recoverRentalFacts, PUBLIC_AD_FACT_COLUMNS } from '../src/publicLegalDisclosures.js';
 import { getSeoLanding, SEO_LANDING_PAGES, selectSeoLandingProperties } from '../src/seoLandingConfig.js';
 
 const ORIGIN = 'https://www.khanhouse.co.kr';
@@ -208,7 +208,7 @@ export default async function handler(req, res) {
     if (page.mode === 'building-sale') query = query.or('category.ilike.%다가구%,category.ilike.%원룸건물%,property_type.ilike.%다가구%,property_type.ilike.%원룸건물%');
     const { data, error } = await query.order('updated_at', { ascending: false }).limit(300);
     if (error) throw error;
-    const listings = selectSeoLandingProperties(page, (data || []).filter(canDisplayPublicAd));
+    const listings = selectSeoLandingProperties(page, (data || []).map(recoverRentalFacts));
     const html = renderPage(page, listings);
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.setHeader('Content-Language', 'ko');

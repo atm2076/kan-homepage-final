@@ -4,7 +4,7 @@ import { supabase, isSupabaseReady } from './supabaseClient';
 import GumiVacancyImport from './GumiVacancyImport';
 import AIConsultation, { AIConsultationCallout, ViewingRequestsAdmin, openAiConsultation } from './AIConsultation';
 import './styles.css';
-import { publicLegalDisclosures, canDisplayPublicAd, normalizeRecordedDirection, normalizeRecordedArea, normalizeMaintenanceText } from './publicLegalDisclosures.js';
+import { publicLegalDisclosures, recoverRentalFacts, normalizeRecordedDirection, normalizeRecordedArea, normalizeMaintenanceText } from './publicLegalDisclosures.js';
 
 // 직원 등록 화면은 변경 전 한 화면 간단등록 양식으로 고정합니다.
 // 10단계 위저드는 기록으로 남겨두되 직원에게 표시하지 않습니다.
@@ -489,7 +489,8 @@ function recordedAdDirection(property = {}) {
 }
 
 function toPublicProperty(property = {}) {
-  const clean = { ...property, area: recordedAdArea(property), direction: recordedAdDirection(property), maintenance_fee: normalizeMaintenanceText(property.maintenance_fee) };
+  const recovered = recoverRentalFacts(property);
+  const clean = { ...recovered, area: recordedAdArea(recovered) || recovered.area, direction: recordedAdDirection(recovered) || recovered.direction, maintenance_fee: normalizeMaintenanceText(recovered.maintenance_fee) };
   PRIVATE_PROPERTY_KEYS.forEach((key) => {
     delete clean[key];
   });
@@ -512,7 +513,7 @@ function normalizePropertyRecord(property = {}) {
 }
 
 function toPublicProperties(list = []) {
-  return list.filter(canDisplayPublicAd).map((item) => toPublicProperty(normalizePropertyRecord(item)));
+  return list.map((item) => toPublicProperty(normalizePropertyRecord(item)));
 }
 
 function findDuplicateProperty(target, list = [], ignoreId) {
@@ -1700,7 +1701,7 @@ setListingId(String(property.id));
         if (fetchError) {
           setDetailError(fetchError.message);
           setDetailProperty(null);
-        } else if (!data || !canDisplayPublicAd(data)) {
+        } else if (!data) {
           setDetailError('공개된 매물 정보를 찾을 수 없습니다.');
           setDetailProperty(null);
         } else {
@@ -2508,8 +2509,7 @@ function isPublicMapProperty(property = {}) {
     availability === 'active' &&
     reviewState === 'approved' &&
     !['비공개', '광고중지', '숨김'].includes(visibility) &&
-    !/계약완료|삭제|숨김|비공개/u.test(contractStatus) &&
-    canDisplayPublicAd(property)
+    !/계약완료|삭제|숨김|비공개/u.test(contractStatus)
   );
 }
 
@@ -4004,10 +4004,11 @@ const infoRows = isSaleProperty
       ...(property.trade_type === '전세' ? [] : [['월세', recordedAdValue(property.rent) ? normalizeManwon(property.rent) : '계약 전 확인']]),
       ['관리비', maintenanceInfo.display || '계약 전 확인'],
       ...(maintenanceInfo.includedItems.length ? [['관리비 포함 항목', maintenanceInfo.includedItems.join(', ')]] : []),
-      ['면적', property.area || '계약 전 확인'],
+      ['전용면적', recordedAdArea(property) || '계약 전 확인'],
       ['층수', getPublicFloorInfo(property.floor_info) || '계약 전 확인'],
+      ...(legalDisclosure.rows.filter(([label, value]) => label === '총층수' && value !== '확인 필요')),
       ['방/욕실', property.room_bath || '계약 전 확인'],
-      ['방향', property.direction || '계약 전 확인'],
+      ['방향', recordedAdDirection(property) || '계약 전 확인'],
       ['주차', property.parking || '계약 전 확인'],
       ...(recordedAdValue(heatingText) ? [['난방', heatingText]] : []),
       ...(recordedAdValue(property.elevator) ? [['엘리베이터', property.elevator]] : []),
@@ -4813,9 +4814,9 @@ const aiAuditRows = (properties || []).map((property) => {
   for (const field of publicLegalDisclosures(property).missing) {
     if (!critical.includes(field)) critical.push(field);
   }
-  if (!recordedAdArea(property)) warning.push('면적');
+  if (!recordedAdArea(recoverRentalFacts(property))) warning.push('면적');
   if (!clean(property.floor_info)) warning.push('층수');
-  const adDirection = recordedAdDirection(property);
+  const adDirection = recordedAdDirection(recoverRentalFacts(property));
   if (!adDirection) warning.push('방향');
   else if (!/기준/u.test(adDirection)) warning.push('방향 기준');
   if (!isSale && !clean(property.move_in)) warning.push('입주일');
