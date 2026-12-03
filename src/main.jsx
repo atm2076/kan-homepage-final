@@ -9257,7 +9257,7 @@ if (isStaffMode && currentStaff?.code) {
       .join('\n');
 
 const facebookAd = buildNaverBlogAd(property);
-const facebookText = [facebookAd.title, facebookAd.body].filter(Boolean).join('\n\n');
+const facebookText = [facebookAd.title, blogDraftNotice(facebookAd), facebookAd.body].filter(Boolean).join('\n\n');
 
   return (
     <div className="admin-list-item" key={property.id}>
@@ -9477,7 +9477,7 @@ const facebookText = [facebookAd.title, facebookAd.body].filter(Boolean).join('\
 
               <SocialPhotoShareButtons
                 property={property}
-                instagramText={[facebookAd.title, ...facebookAd.body.split('\n').filter(line => !/^📷/u.test(line)), instagramTags].join('\n')}
+                instagramText={buildLegalInstagramCaption(facebookAd, instagramTags)}
                 facebookText={facebookText}
                 setStatus={setStatus}
               />
@@ -10621,8 +10621,17 @@ function normalizeBlogProperty(property = {}) {
   const roomBath = clean(property.room_bath || property.roomBath);
   const roomBathNumbers = roomBath.match(/(?:방\s*)?(\d+(?:\.\d+)?)\s*(?:개)?\s*[\/.]\s*(?:욕실\s*)?(\d+(?:\.\d+)?)/u) ||
     roomBath.match(/방\s*(\d+(?:\.\d+)?).*욕실\s*(\d+(?:\.\d+)?)/u);
-  const rooms = clean(property.rooms || property.room) || (roomBathNumbers?.[1] || '');
-  const bathrooms = clean(property.bathrooms || property.bathroom) || (roomBathNumbers?.[2] || '');
+  const rooms = clean(property.rooms ?? property.room) || (roomBathNumbers?.[1] || '');
+  const bathrooms = clean(property.bathrooms ?? property.bathroom ?? property.toilets ?? property.toilet_count) || (roomBathNumbers?.[2] || roomBath.match(/(?:욕실|화장실)\s*:?\s*(\d+)\s*개?/u)?.[1] || '');
+  const legalUse = clean(property.main_use);
+  const housing = !(/근린생활시설|판매시설|공장|창고시설|업무시설|상가|사무소|숙박시설/u.test(legalUse) && !/오피스텔|주택|기숙사|고시원/u.test(legalUse));
+  const isJeonse = tradeType === '전세';
+  const areaSource = clean(property.exclusive_area || property.area || (isSale ? property.building_area || property.total_area : ''));
+  const sqm = areaSource.match(/(\d[\d,]*(?:\.\d+)?)\s*(?:㎡|m²|m2|제곱미터)/iu);
+  const legalArea = sqm ? (areaSource.startsWith('약') ? '약 ' : '') + sqm[1] + '㎡'
+    : /^\d[\d,]*(?:\.\d+)?$/u.test(areaSource) ? areaSource + '㎡' : '';
+  const flags = ['위반건축물','미등기건물'].filter(flag => String(property.legal_notice || '').split(/[\n,]/u).some(v => [flag, flag+': 해당',flag+': 있음',flag+': 예'].includes(v.trim())));
+
 
   const directionSource = clean(property.direction);
   const directionMatch = directionSource.match(/^(동향|서향|남향|북향|남동향|남서향|북동향|북서향)(?:\s*[(/]?\s*(.*?기준)\s*[)]?)?$/u);
@@ -10669,10 +10678,12 @@ function normalizeBlogProperty(property = {}) {
     region,
     dong,
     property_type: propertyType,
-    legal_property_type: clean(property.main_use),
+    legal_property_type: [...new Set([legalUse,...flags].filter(Boolean))].join(' / '),
+    housing, is_jeonse: isJeonse, legal_area: legalArea,
+    floor_required: !(legalUse === '단독주택' && /^(단독주택|주택)$/u.test(propertyType)),
     trade_type: tradeType,
     deposit: normalizeBlogMoney(property.deposit),
-    monthly_rent: normalizeBlogMoney(property.rent || property.monthly_rent),
+    monthly_rent: isJeonse ? '' : normalizeBlogMoney(property.rent ?? property.monthly_rent),
     sale_price: normalizeBlogMoney(property.sale_price || property.salePrice || (isSale ? property.deposit : '')),
     maintenance_fee: maintenanceFee,
     maintenance_includes: normalizeBlogList(property.maintenance_includes, maintenanceFromFee),
@@ -10683,10 +10694,11 @@ function normalizeBlogProperty(property = {}) {
     total_floors: totalFloors,
     rooms,
     bathrooms,
-    room_bath: rooms && bathrooms ? `방 ${rooms}개/욕실 ${bathrooms}개` : '',
+    room_bath: housing ? (rooms && bathrooms ? `방 ${rooms}개/욕실 ${bathrooms}개` : '') : (bathrooms ? `${rooms ? `방 ${rooms}개/` : ''}화장실 ${bathrooms}개` : ''),
     direction,
     direction_basis: directionBasis,
     parking_total: parkingMatch?.[1] ? `${Number(parkingMatch[1]).toLocaleString()}대` : '',
+    parking_display: parkingMatch?.[1] ? `총 ${Number(parkingMatch[1]).toLocaleString()}대` : (parkingSource.match(/세대\s*(?:당|별)\s*(\d+(?:\.\d+)?)\s*대/u)?.[0] || ''),
     move_in_date: clean(property.move_in || property.move_in_date),
     approval_date: normalizeBlogDate(property.approval_date),
     main_use: clean(property.main_use),
@@ -10744,7 +10756,6 @@ function formatBlogMaintenanceAmount(manwon) {
 }
 
 function getBlogMaintenanceBreakdown(normalized) {
-  if (normalized.is_sale) return [];
   const total = parseBlogMaintenanceAmountManwon(normalized.maintenance_fee);
   const items = normalized.maintenance_includes.map(normalizeBlogText).filter(Boolean);
   if (!total || !items.length) return [];
@@ -10763,6 +10774,9 @@ function getBlogMaintenanceBreakdown(normalized) {
   return (undisclosed ? sum <= total + 0.0001 : Math.abs(sum - total) < 0.0001) ? known : [];
 }
 
+function blogDirectionBasisValid(data) {
+  return (data.housing ? /^(?:주실|거실|안방|방|침실)(?:\s*\([^)]*\))?\s*기준$/u : /^(?:주출입구|주된 출입구|주 출입구)\s*기준$/u).test(data.direction_basis);
+}
 function validateNaverBlogAd({ body, normalized }) {
   const warnings = [];
   const sectionTitles = [...body.matchAll(/^([^\n]+)$/gmu)]
@@ -10827,23 +10841,21 @@ function validateNaverBlogAd({ body, normalized }) {
       '거래가격',
       normalized.is_sale
         ? normalized.sale_price
-        : normalized.deposit && normalized.monthly_rent
+        : normalized.deposit && (normalized.is_jeonse || normalized.monthly_rent)
     ],
+    ['거래형태', /^(매매|전세|월세|반전세|단기임대)$/u.test(normalized.trade_type) ? normalized.trade_type : ''],
     ['소재지', normalized.address],
-    ['면적', normalized.exclusive_area],
-    ['해당 층', normalized.floor],
+    ['면적', normalized.legal_area],
+    ...(normalized.floor_required ? [['해당 층', normalized.floor]] : []),
     ['총층수', normalized.total_floors],
-    ['방/욕실', normalized.room_bath],
-    ['총주차대수', normalized.parking_total],
+    ...(normalized.housing ? [['방 수', /^\d+$/u.test(normalized.rooms) ? normalized.rooms : '']] : []),
+    [normalized.housing ? '욕실 수' : '화장실 수', /^\d+$/u.test(normalized.bathrooms) ? normalized.bathrooms : ''],
+    ['주차대수', normalized.parking_display],
     ['방향', normalized.direction],
-    ['방향 기준', normalized.direction_basis],
+    ['방향 기준', blogDirectionBasisValid(normalized) ? normalized.direction_basis : ''],
     ['사용승인일', normalized.approval_date],
-    ...(!normalized.is_sale
-      ? [
-          ['관리비', normalized.maintenance_fee],
-          ['입주가능일', normalized.move_in_date]
-        ]
-      : [])
+    ['입주가능일', normalized.move_in_date],
+    ...(normalized.housing ? [['관리비', /\d|없음/u.test(normalized.maintenance_fee) ? normalized.maintenance_fee : '']] : [])
   ];
 
   const missingFields = requiredValues
@@ -10860,7 +10872,8 @@ function validateNaverBlogAd({ body, normalized }) {
   const maintenanceBreakdown = getBlogMaintenanceBreakdown(normalized);
 
   if (
-    !normalized.is_sale &&
+    normalized.housing &&
+    !/변동|실비|평균/u.test(normalized.maintenance_fee) &&
     maintenanceAmount >= 10 &&
     maintenanceBreakdown.length === 0 &&
     (!normalized.maintenance_includes.some((item) => normalizeBlogText(item) === '임대인 세부내역 미제공') ||
@@ -10952,6 +10965,7 @@ function buildNaverBlogAd(property) {
     heading, '', ...lines.filter(Boolean)
   ];
   const directionText = [data.direction, data.direction_basis ? `(${data.direction_basis})` : ''].join('');
+  const legalRequired = (label, value) => `- ${label}: ${value || '[게시 전 실제 정보 입력 필요]'}`;
   const floorText = [data.floor, data.total_floors].filter(Boolean).join(' / ');
   const basicInfo = [
     infoLine('매물번호', data.listing_number),
@@ -11048,21 +11062,22 @@ function buildNaverBlogAd(property) {
       !/(?:중개대상물 종류|거래형태|소재지|거래가격|가격|관리비(?:\s*포함\s*항목|\s*세부내역)?|면적|전용면적|해당\s*층|총층수|방\/욕실|총주차대수|주차|방향|입주가능일|사용승인일|주용도|건물구조)\s*:/u.test(line)
     ).join(' ');
   const legalLines = [
-    legalLine('중개대상물 종류', data.legal_property_type),
-    legalLine('거래형태', data.trade_type),
-    legalLine('소재지', data.address),
-    legalLine('거래가격', priceText),
-    !data.is_sale ? legalLine('관리비', data.maintenance_fee) : '',
-    !data.is_sale ? legalLine('관리비 포함 항목', data.maintenance_includes.join(', ')) : '',
-    !data.is_sale ? legalLine('관리비 세부내역', maintenanceBreakdownText) : '',
-    legalLine(data.is_sale ? '면적' : '전용면적', data.exclusive_area),
-    legalLine('해당 층', data.floor),
-    legalLine('총층수', data.total_floors),
-    legalLine('방/욕실', data.room_bath),
-    legalLine('총주차대수', data.parking_total),
-    legalLine('방향', directionText),
-    !data.is_sale ? legalLine('입주가능일', data.move_in_date) : '',
-    legalLine('사용승인일', data.approval_date),
+    legalRequired('중개대상물 종류', data.legal_property_type),
+    legalRequired('거래형태', /^(매매|전세|월세|반전세|단기임대)$/u.test(data.trade_type) ? data.trade_type : ''),
+    legalRequired('소재지', data.address),
+    legalRequired('거래가격', priceText),
+    data.housing ? legalRequired('관리비', /\d|없음/u.test(data.maintenance_fee) ? data.maintenance_fee : '') : legalLine('관리비', data.maintenance_fee),
+    legalLine('관리비 포함 항목', data.maintenance_includes.filter(item => item !== '임대인 세부내역 미제공').join(', ')),
+    legalLine('관리비 세부내역', maintenanceBreakdownText),
+    legalRequired(data.is_sale ? '면적' : '전용면적', data.legal_area),
+    data.floor_required ? legalRequired('해당 층', data.floor) : legalLine('해당 층', data.floor),
+    legalRequired('총층수', data.total_floors),
+    data.housing ? legalRequired('방 수', /^\d+$/u.test(data.rooms) ? data.rooms + '개' : '') : legalLine('방 수', /^\d+$/u.test(data.rooms) ? data.rooms + '개' : ''),
+    legalRequired(data.housing ? '욕실 수' : '화장실 수', /^\d+$/u.test(data.bathrooms) ? data.bathrooms + '개' : ''),
+    legalRequired('주차대수', data.parking_display),
+    legalRequired('방향', data.direction && blogDirectionBasisValid(data) ? directionText : ''),
+    legalRequired('입주가능일', data.move_in_date),
+    legalRequired('사용승인일', data.approval_date),
     legalLine('주용도', data.main_use),
     legalLine('건물구조', data.building_structure)
   ];
@@ -11129,14 +11144,28 @@ function buildNaverBlogAd(property) {
     .filter((warning) => warning.startsWith('게시 전 확인 필요:'))
     .flatMap((warning) => warning.replace('게시 전 확인 필요:', '')
       .split(',').map((item) => item.trim()).filter(Boolean));
-  return { title, body, tags, warnings, missingFields, photoCount: count, normalized: data };
+  return { title, body, tags, warnings, missingFields, legalLines: legalLines.filter(Boolean), photoCount: count, normalized: data };
 }
 
+function buildLegalInstagramCaption(ad, tags) {
+  const legal = ['📋 중개대상물 표시·광고 사항', ...ad.legalLines,
+    '중개사무소: ' + (OFFICE.name || '칸공인중개사사무소'),
+    '대표공인중개사: ' + OFFICE.broker, '등록번호: ' + OFFICE.regNo,
+    '사무소 소재지: ' + OFFICE.address, '연락처: ' + OFFICE.phone + ' / ' + OFFICE.tel,
+    '홈페이지: https://www.khanhouse.co.kr'].join('\n');
+  const body = ad.body.split('📋 중개대상물 표시·광고 사항')[0].split('\n').filter(line => !/^📷/u.test(line)).join('\n');
+  const mandatory = [ad.title, blogDraftNotice(ad), legal].filter(Boolean).join('\n\n');
+  const full = [mandatory, body, tags].filter(Boolean).join('\n\n');
+  return full.length <= 2100 ? full : [mandatory, tags].filter(Boolean).join('\n\n').length <= 2100 ? [mandatory, tags].filter(Boolean).join('\n\n') : mandatory;
+}
+function blogDraftNotice(ad) {
+  return ad.warnings.length ? '[게시 금지 - 수정용 초안] ' + ad.warnings.join(' / ') + '\n실제 정보를 확인·보완한 후 게시하세요.\n\n' : '';
+}
 function renderNaverBlogHtml(blogAd) {
   const escape = (value) => String(value || '').replace(/[&<>"']/gu, (character) => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
   })[character]);
-  const lines = [blogAd.title, '', ...blogAd.body.split('\n'), '', blogAd.tags];
+  const lines = [blogAd.title, '', ...blogDraftNotice(blogAd).split('\n').filter(Boolean), ...blogAd.body.split('\n'), '', blogAd.tags];
   return lines.map((line, index) => {
     const photo = line.match(/^📷 (\d+)번 사진/u);
     if (photo) {
@@ -11154,7 +11183,7 @@ function renderNaverBlogHtml(blogAd) {
 }
 
 async function copyNaverBlogAd(blogAd) {
-  const text = `${blogAd.title}\n\n${blogAd.body}\n\n${blogAd.tags}`;
+  const text = `${blogAd.title}\n\n${blogDraftNotice(blogAd)}${blogAd.body}\n\n${blogAd.tags}`;
   if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
     try {
       await navigator.clipboard.write([new ClipboardItem({
@@ -12711,7 +12740,8 @@ function SocialPhotoShareButtons({ property, instagramText, facebookText, setSta
 }
 async function handleShare(text, platformName) {
   const warnings = buildNaverBlogAd(property).warnings;
-  if (warnings.length) { setStatus(warnings.join(' / ')); window.alert(warnings.join(' / ')); return; }
+  if (warnings.length) { setStatus(warnings.join(' / ')); if (!window.confirm(warnings.join(' / ') + '\n\n게시 금지 - 수정용 초안으로 진행하시겠습니까? 실제 게시 전 반드시 보완하세요.')) return; }
+  if (warnings.length && canSharePhotoFiles(photoState.files)) { window.alert('사진만 공유하면 필수 정보가 누락될 수 있습니다. 인스타 내용 버튼으로 수정용 초안을 먼저 확인하세요.'); return; }
   if (!canSharePhotoFiles(photoState.files)) {
     window.open('https://www.instagram.com/', '_blank');
   }
@@ -12805,7 +12835,7 @@ await navigator.share({ files });
 }
 async function handleFacebookShare() {
   const warnings = buildNaverBlogAd(property).warnings;
-  if (warnings.length) { setStatus(warnings.join(' / ')); window.alert(warnings.join(' / ')); return; }
+  if (warnings.length) { setStatus(warnings.join(' / ')); if (!window.confirm(warnings.join(' / ') + '\n\n게시 금지 - 수정용 초안으로 진행하시겠습니까? 실제 게시 전 반드시 보완하세요.')) return; }
   // 사용자 클릭 직후 문구 복사를 가장 먼저 실행
   let copied = copyAdvertisementTextSync(facebookText);
 
@@ -12888,7 +12918,7 @@ async function handleFacebookShare() {
   type="button"
   onClick={() => {
     const warnings = buildNaverBlogAd(property).warnings;
-    if (warnings.length) { setStatus(warnings.join(' / ')); window.alert(warnings.join(' / ')); return; }
+    if (warnings.length) { setStatus(warnings.join(' / ')); if (!window.confirm(warnings.join(' / ') + '\n\n게시 금지 - 수정용 초안으로 진행하시겠습니까? 실제 게시 전 반드시 보완하세요.')) return; }
     const copied = copyAdvertisementTextSync(instagramText);
 
     const message = copied
