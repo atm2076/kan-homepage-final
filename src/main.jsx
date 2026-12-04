@@ -5387,12 +5387,12 @@ setStaffProperties(data || []);
   function confirmEntryFacts() {
     const source = latestFormRef.current || form;
     const current = resolveListingEntry(source, entryCategory, entryTrade);
-    if (!current.area || !current.direction) {
-      setStatus('실제 전용면적과 방향을 먼저 입력하세요.');
+    if (!current.area && !current.direction) {
+      setStatus('실제 전용면적 또는 방향을 먼저 입력하세요.');
       return;
     }
     if (!window.confirm('실제 매물의 전용면적과 방향이 다음 값과 일치합니까?\n' + current.area + '\n' + current.direction + '\n일치하는 경우에만 확인하세요.')) return;
-    setLatestForm(prev => ({...prev, area: current.area, direction: formatListingDirection(current.direction, entryCategory, source.main_use)}));
+    setLatestForm(prev => ({...prev, ...(current.area ? {area: current.area} : {}), ...(current.direction ? {direction: formatListingDirection(current.direction, entryCategory, source.main_use)} : {})}));
     setStatus('면적·방향 확인 완료. 매물 저장 버튼을 눌러 홈페이지에 반영하세요.');
   }
   async function repairRecordedRentalFacts() {
@@ -8361,7 +8361,7 @@ if (isStaffMode && currentStaff?.code) {
                   />
                 </div>
                 <div className="three-cols">
-                  <Field label="방향" value={form.direction ?? ''} onChange={(v) => { updateField('direction', v); setDirectionChoice(String(v).match(/^(남동향|남서향|북동향|북서향|동향|서향|남향|북향)/u)?.[1] || '확인필요'); }} placeholder={entryValues.proposedDirection || '실제 방향 및 기준'} />
+                  <Field label="방향" value={entryValues.proposedDirection && !recordedAdValue(form.direction) ? '' : (form.direction ?? '')} onChange={(v) => { updateField('direction', v); setDirectionChoice(String(v).match(/^(남동향|남서향|북동향|북서향|동향|서향|남향|북향)/u)?.[1] || '확인필요'); }} placeholder={entryValues.proposedDirection || '실제 방향 및 기준'} />
                   <Field label="방/욕실" value={form.room_bath} onChange={(v) => updateField('room_bath', v)} placeholder="1/1" />
                   <Field label="주차" value={form.parking} onChange={(v) => updateField('parking', v)} placeholder="8대" />
                 </div>
@@ -10813,7 +10813,7 @@ function listingEntryDefaults(data, category, tradeType) {
   const use = String(data.main_use || '').trim();
   if (String(tradeType || data.trade_type || '').includes('매매') ||
       (use && !/단독주택|다가구주택|다중주택/u.test(use))) return {area:'',direction:''};
-  const area = ({'원룸':'약 30㎡','미니투룸':'약 40㎡','미투':'약 40㎡','투룸':'약 50㎡'})[type] || '';
+  const area = ({'원룸':'약 30㎡','미니투룸':'약 40㎡','미투':'약 40㎡','투룸':'약 50㎡','쓰리룸':'약 60㎡','쓰리룸 이상':'약 60㎡'})[type] || '';
   return {area, direction: area ? '남향 / 방 기준' : ''};
 }
 function resolveListingEntry(data, category, tradeType) {
@@ -10836,7 +10836,7 @@ function listingFloorConflict(floorInfo, totalInfo, groundCount) {
 function listingDirectionBasis(category, mainUse = '') {
   const type = String(category || "");
   if (/공동주택|다세대주택|연립주택|아파트/u.test(String(mainUse))) return "거실 기준";
-  if (/^(원룸|미니투룸|미투|투룸)(?:\s+(?:월세|전세|반전세|임대|단기임대|단기))?$/u.test(type)) return "방 기준";
+  if (/^(원룸|미니투룸|미투|투룸|쓰리룸|쓰리룸 이상)(?:\s+(?:월세|전세|반전세|임대|단기임대|단기))?$/u.test(type)) return "방 기준";
   return /투룸|쓰리룸|주택|아파트|빌라|오피스텔|다가구|다세대|연립|원룸건물/u.test(type) ? "주실 기준" : "주출입구 기준";
 }
 function formatListingDirection(value, category, mainUse = '') {
