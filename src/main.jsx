@@ -4915,7 +4915,7 @@ const aiAdMaintenanceDisplay = (() => {
   return /(?:만원|원)$/u.test(text) ? `월 ${text}` : text;
 })();
 const aiAdMaintenanceIncludes = aiAdProperty ? aiAdListText(aiAdProperty.maintenance_includes) : '';
-const aiAdDirection = aiAdProperty ? cleanAiAdDirection(aiAdProperty.direction) : '';
+const aiAdDirection = aiAdProperty ? cleanAiAdDirection(normalizeRecordedDirection(recoverRentalFacts(aiAdProperty))) : '';
 const aiAdSummary = aiAdProperty ? cleanAiAdText(aiAdProperty.summary).replace(/\s+/gu, ' ').trim() : '';
 const aiAdSummarySearch = aiAdSummary.replace(/[\s·,()]/gu, '');
 const aiAdDirectionCore = aiAdDirection.split(/[,(]/u)[0].trim();
@@ -4942,7 +4942,7 @@ const aiAdQuickHighlights = aiAdProperty ? aiAdUnique([
 const aiAdLegalPropertyType = aiAdProperty
   ? cleanAiAdText(aiAdProperty.legal_property_type || aiAdProperty.main_use || aiAdProperty.category)
   : '';
-const aiAdArea = aiAdProperty ? cleanAiAdText(aiAdBlogSource?.normalized.legal_area || aiAdProperty.area || aiAdProperty.exclusive_area) : '';
+const aiAdArea = aiAdProperty ? cleanAiAdText(normalizeRecordedArea(recoverRentalFacts(aiAdProperty)) || (aiAdIsSale ? aiAdBlogSource?.normalized.legal_area : '')) : '';
 const aiAdFloorInfo = aiAdProperty ? cleanAiAdText(aiAdProperty.floor_info) : '';
 const aiAdFloorMatch = aiAdFloorInfo.match(/([^/]+)\/([^/]+)/u);
 const aiAdCurrentFloor = aiAdProperty ? aiAdFormatUnit(
@@ -10685,8 +10685,9 @@ function listingEntryDefaults(data, category, tradeType) {
 }
 function resolveListingEntry(data, category, tradeType) {
   const defaults = listingEntryDefaults(data, category, tradeType);
-  const area = String(data.area ?? '').trim() || String(data.exclusive_area ?? '').trim();
-  const direction = String(data.direction ?? '').trim();
+  const recovered = recoverRentalFacts({...data, category: category || data.category, trade_type: tradeType || data.trade_type});
+  const area = normalizeRecordedArea(recovered) || (String(tradeType || data.trade_type || '').includes('매매') ? String(data.area ?? '').trim() : '');
+  const direction = normalizeRecordedDirection(recovered);
   const proposedArea = !area ? defaults.area : '';
   const proposedDirection = !direction ? defaults.direction : '';
   return {area: area || proposedArea, direction: direction || proposedDirection, proposedArea, proposedDirection};
@@ -10873,15 +10874,15 @@ function validateNaverBlogAd({ body, normalized }) {
 }
 
 function buildNaverBlogAd(property) {
-  const source = property && typeof property === 'object' ? property : {};
+  const source = recoverRentalFacts(property && typeof property === 'object' ? property : {});
   const defaults = listingEntryDefaults(source, source.category, source.trade_type || source.tradeType);
   const present = value => {
     const t = normalizeBlogText(value);
     return t && !/^(?:확인\s*필요|계약\s*전\s*확인|미확인|미입력|확인중|[-–])(?:\s*[/,].*)?$/u.test(t) ? t : '';
   };
   // Use stored facts first. Missing room-rental fields receive draft suggestions only.
-  const recordedArea = present(source.area) || present(source.exclusive_area);
-  const recordedDirection = present(source.direction);
+  const recordedArea = normalizeRecordedArea(source);
+  const recordedDirection = normalizeRecordedDirection(source);
   const proposedArea = !recordedArea ? defaults.area : '';
   const proposedDirection = !recordedDirection ? defaults.direction : '';
   const draft = {
