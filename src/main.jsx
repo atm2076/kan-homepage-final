@@ -631,11 +631,12 @@ function parseBulkText(text) {
     건물명: 'building_name',
     건물명칭: 'building_name',
     주용도: 'main_use',
+    건축물대장상용도: 'main_use',
     총층수: 'total_floor_info',
     지상층수: 'floor_count',
     지하층수: 'basement_floor_count',
     층수: 'floor_info',
-    총층: 'floor_info',
+    총층: 'total_floor_info',
     방향: 'direction',
     방욕실: 'room_bath',
     방화장실: 'room_bath',
@@ -741,6 +742,43 @@ function parseBulkText(text) {
 
 const ADMIN_BULK_FORM_FIELDS = new Set([
   'title',
+  'category',
+  'trade_type',
+  'address',
+  'sale_price',
+  'loan_amount',
+  'interest_rate',
+  'total_deposit',
+  'acquisition_price',
+  'total_monthly_rent',
+  'monthly_interest',
+  'net_profit',
+  'annual_net_income',
+  'return_rate',
+  'total_units',
+  'rented_units',
+  'vacant_units',
+  'room_count',
+  'mini_two_count',
+  'two_room_count',
+  'owner_unit',
+  'land_area',
+  'building_area',
+  'building_name',
+  'main_use',
+  'floor_count',
+  'basement_floor_count',
+  'total_floor_info',
+  'total_area',
+  'parking',
+  'approval_date',
+  'structure',
+  'elevator',
+  'remodeling',
+  'roof_waterproof',
+  'building_condition',
+  'photo_captions',
+  'risk_note',
   'deposit',
   'rent',
   'maintenance_fee',
@@ -761,7 +799,7 @@ const ADMIN_BULK_FORM_FIELDS = new Set([
 function parseAdminBulkText(text) {
   const parsed = parseBulkText(text);
   const formPatch = Object.fromEntries(
-    Object.entries(parsed).filter(([field]) => ADMIN_BULK_FORM_FIELDS.has(field))
+    Object.entries(parsed).filter(([field, value]) => ADMIN_BULK_FORM_FIELDS.has(field) && value.trim())
   );
   const adminValues = {};
   const summaryValues = [];
@@ -773,6 +811,7 @@ function parseAdminBulkText(text) {
     const key = normalizeBulkKey(match[1]);
     const value = cleanBulkValue(match[2]);
 
+    if (!value) continue;
     if (['해당층수', '해당층'].includes(key)) formPatch.floor_info = value;
     if (['방개수', '방수', '방'].includes(key)) adminValues.roomCount = value.match(/\d+(?:\.\d+)?/)?.[0] || value;
     if (['욕실개수', '욕실수', '욕실', '화장실개수', '화장실수'].includes(key)) adminValues.bathCount = value.match(/\d+(?:\.\d+)?/)?.[0] || value;
@@ -782,7 +821,7 @@ function parseAdminBulkText(text) {
 
   if (adminValues.directionBasis && formPatch.direction) {
     const baseDirection = String(formPatch.direction)
-      .replace(/\s*[(/]?\s*.*?기준\s*[)]?\s*$/u, '')
+      .replace(/\s*[/（(]\s*[^/()（）]*기준\s*[)）]?\s*$/u, '')
       .trim();
 
     formPatch.direction = `${baseDirection} (${adminValues.directionBasis})`;
