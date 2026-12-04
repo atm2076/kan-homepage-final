@@ -5371,6 +5371,17 @@ setStaffProperties(data || []);
   function updateField(name, value) {
     setLatestForm((prev) => ({ ...prev, [name]: value }));
   }
+  function confirmEntryFacts() {
+    const source = latestFormRef.current || form;
+    const current = resolveListingEntry(source, entryCategory, entryTrade);
+    if (!current.area || !current.direction) {
+      setStatus('실제 전용면적과 방향을 먼저 입력하세요.');
+      return;
+    }
+    if (!window.confirm('실제 매물의 전용면적과 방향이 다음 값과 일치합니까?\n' + current.area + '\n' + current.direction + '\n일치하는 경우에만 확인하세요.')) return;
+    setLatestForm(prev => ({...prev, area: current.area, direction: formatListingDirection(current.direction, entryCategory, source.main_use)}));
+    setStatus('면적·방향 확인 완료. 매물 저장 버튼을 눌러 홈페이지에 반영하세요.');
+  }
   async function handleAddressSearch() {
     const keyword = form.address?.trim();
 
@@ -6976,6 +6987,13 @@ const request = editingId && canEditExisting
       setStatus(`저장 실패: ${error.message}`);
       return;
     }
+    if (editingId && canEditExisting) {
+      const {data: saved, error: readError} = await supabase.from('properties').select('id,area,direction').eq('id',editingId).maybeSingle();
+      if (readError || !saved || String(saved.area || '').trim() !== String(payload.area || '').trim() || String(saved.direction || '').trim() !== String(payload.direction || '').trim()) {
+        setStatus('저장된 면적·방향을 확인하지 못했습니다. 실제 저장 여부를 다시 확인하세요.');
+        return;
+      }
+    }
 
     if (isStaffMode) {
       setStaffSavedItems((prev) => [
@@ -8096,6 +8114,7 @@ if (isStaffMode && currentStaff?.code) {
       <span>주차</span>
       <strong>{form.parking || '확인 필요'}</strong>
     </div>
+    {(entryValues.proposedArea || entryValues.proposedDirection) && <div><span>면적·방향 기본값 확인</span><button type="button" className="small-btn" onClick={confirmEntryFacts}>실제와 일치 확인</button></div>}
 
  <div>
   <span>사진</span>
@@ -8228,6 +8247,7 @@ if (isStaffMode && currentStaff?.code) {
               {isAdminMode && (
               <details className="admin-details" open={detailFieldsOpen || Boolean(editingId)} onToggle={(event) => setDetailFieldsOpen(event.currentTarget.open)}>
                 <summary>3. 상세정보 더 입력하기</summary>
+                 {(entryValues.proposedArea || entryValues.proposedDirection) && <p className="muted">자동 제안값은 아직 저장된 정보가 아닙니다. 실제 매물과 일치하는지 확인한 후 <button type="button" className="small-btn" onClick={confirmEntryFacts}>실제와 일치 확인</button> 또는 직접 수정하고 저장하세요.</p>}
                 <div className="two-cols">
                   <Field label="면적(㎡)" value={entryValues.area} onChange={(v) => updateField('area', v)} placeholder="실제 면적" />
                   <Field
