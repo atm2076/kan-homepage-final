@@ -4618,6 +4618,8 @@ function AdminModal({ mode, setMode, isAdmin, setIsAdmin, onClose, properties, r
     : emptyForm);
   const [bulkText, setBulkText] = useState('');
   const [editingId, setEditingId] = useState(null);
+  const [rentalRepairBusy, setRentalRepairBusy] = useState(false);
+  const [rentalRepairReport, setRentalRepairReport] = useState(null);
   const [status, setStatus] = useState('');
   const [staffSavedItems, setStaffSavedItems] = useState([]);
   const [staffProperties, setStaffProperties] = useState([]);
@@ -5381,6 +5383,60 @@ setStaffProperties(data || []);
     if (!window.confirm('실제 매물의 전용면적과 방향이 다음 값과 일치합니까?\n' + current.area + '\n' + current.direction + '\n일치하는 경우에만 확인하세요.')) return;
     setLatestForm(prev => ({...prev, area: current.area, direction: formatListingDirection(current.direction, entryCategory, source.main_use)}));
     setStatus('면적·방향 확인 완료. 매물 저장 버튼을 눌러 홈페이지에 반영하세요.');
+  }
+  async function repairRecordedRentalFacts() {
+    if (!canEditExisting || !isSupabaseReady || rentalRepairBusy) return;
+    if (!window.confirm('전체 임대 매물을 점검하여 같은 매물의 기존 기록에서 확인된 면적·방향·관리비 정보만 복구합니다. 정상 입력값 및 공개 상태는 유지합니다. 실행하시겠습니까?')) return;
+    setRentalRepairBusy(true);
+    setRentalRepairReport(null);
+    const rows = [];
+    const failures = [];
+    let repaired = 0;
+    let changedFields = 0;
+    const unresolved = [];
+    try {
+      const pageSize = 500;
+      for (let offset = 0; ; offset += pageSize) {
+        const {data, error} = await supabase.from('properties').select('id,listing_number,title,category,trade_type,address,area,direction,main_use,maintenance_fee,maintenance_includes,legal_notice,description,summary,updated_at').order('id',{ascending:true}).range(offset,offset+pageSize-1);
+        if (error) throw error;
+        rows.push(...(data || []));
+        if (!data || data.length < pageSize) break;
+      }
+      const rentals = rows.filter(row => /월세|전세|임대|단기|반전세/u.test(String(row.trade_type || row.category || '')) && !/매매/u.test(String(row.trade_type || '')));
+      for (const row of rentals) {
+        const recovered = recoverRentalFacts(row);
+        const legal = Object.fromEntries(publicLegalDisclosures(recovered).rows);
+        const patch = {};
+        const area = normalizeRecordedArea(recovered);
+        if (!normalizeRecordedArea(row) && area) patch.area = area;
+        const currentDir = Object.fromEntries(publicLegalDisclosures({...row, legal_notice:'',description:'',summary:''}).rows)['방향'];
+        if ((!currentDir || currentDir === '확인 필요') && legal['방향'] && legal['방향'] !== '확인 필요') patch.direction = legal['방향'];
+        const isKnown = v => Boolean(recordedAdValue(v));
+        if (!isKnown(row.maintenance_fee) && isKnown(recovered.maintenance_fee)) patch.maintenance_fee = recovered.maintenance_fee;
+        if (!isKnown(row.maintenance_includes) && isKnown(recovered.maintenance_includes)) patch.maintenance_includes = recovered.maintenance_includes;
+        let actual = row;
+        if (Object.keys(patch).length) {
+          let q = supabase.from('properties').update(patch).eq('id',row.id);
+          q = row.updated_at == null ? q.is('updated_at',null) : q.eq('updated_at',row.updated_at);
+          const {data,error} = await q.select('id,area,direction,maintenance_fee,maintenance_includes');
+          if (error || data?.length !== 1 || !Object.keys(patch).every(key=>String(data[0][key]??'').trim()===String(patch[key]??'').trim())) {
+            failures.push({number:row.listing_number||row.id, reason:error?.message||'저장 확인 실패 또는 동시 수정'});
+          } else {
+            repaired++;
+            changedFields += Object.keys(patch).length;
+            actual = {...row,...data[0]};
+          }
+        }
+        const missing = publicLegalDisclosures(actual).missing.filter(key=>['전용면적','면적','방향','관리비','관리비 세부내역'].includes(key));
+        if (missing.length) unresolved.push({number:row.listing_number||row.id,address:row.address,missing});
+      }
+      setRentalRepairReport({total:rentals.length,repaired,changedFields,unresolved,failures});
+      await reload();
+      setStatus('임대 매물 일괄 점검 완료: '+rentals.length+'건, 복구 '+repaired+'건, 실제 확인 필요 '+unresolved.length+'건, 저장 실패 '+failures.length+'건.');
+    } catch (error) {
+      setRentalRepairReport({total:rows.length,repaired,changedFields,unresolved,failures:[...failures,{number:'전체 점검',reason:error?.message||'조회 실패'}]});
+      setStatus('일괄 점검 중단: '+(error?.message||'조회 실패'));
+    } finally { setRentalRepairBusy(false); }
   }
   async function handleAddressSearch() {
     const keyword = form.address?.trim();
@@ -8674,6 +8730,9 @@ if (isStaffMode && currentStaff?.code) {
                   <div>
                     <h4>AI 매물 자동점검</h4>
                     <p className="muted">제목·주소·가격·지도좌표·사진·면적·층수·방향·입주일·요약을 검사합니다.</p>
+                    <button type="button" className="primary-btn" disabled={rentalRepairBusy} onClick={repairRecordedRentalFacts}>{rentalRepairBusy ? '전체 임대 매물 점검 중' : '전체 임대 매물 면적·방향·관리비 일괄 복구'}</button>
+                    <p className="muted">기존 기록이 있는 항목만 저장합니다. 실제 자료가 없는 매물은 아래에 별도로 표시하며 공개 상태를 변경하지 않습니다.</p>
+                    {rentalRepairReport && <div><strong>조회 {rentalRepairReport.total}건 / 복구 {rentalRepairReport.repaired}건 ({rentalRepairReport.changedFields}항목) / 실제 확인 필요 {rentalRepairReport.unresolved.length}건 / 저장 실패 {rentalRepairReport.failures.length}건</strong>{rentalRepairReport.unresolved.length>0 && <details><summary>실제 확인 필요 매물 전체 보기</summary>{rentalRepairReport.unresolved.map(row=><p key={row.number}>#{row.number} {row.address} — {row.missing.join(', ')}</p>)}</details>}{rentalRepairReport.failures.length>0 && <details open><summary>저장 실패 내역</summary>{rentalRepairReport.failures.map((row,i)=><p key={i}>#{row.number} {row.reason}</p>)}</details>}</div>}
                   </div>
                 </div>
 
