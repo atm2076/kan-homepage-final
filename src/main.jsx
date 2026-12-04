@@ -5479,8 +5479,8 @@ setStaffProperties(data || []);
       return;
     }
 
-    const jibunText = targetAddressItem.jibunAddr || '';
-    const lotMatch = jibunText.match(/(산\s*)?(\d+)(?:-(\d+))?\s*$/);
+    const jibunText = String(targetAddressItem.jibunAddr || '').replace(/\s*\([^)]*\)\s*$/u, '').trim();
+    const lotMatch = jibunText.match(/(?:^|\s)(산\s*)?(\d+)(?:\s*-\s*(\d+))?\s*$/u);
     const admCd = targetAddressItem.admCd;
     const lnbrMnnm = targetAddressItem.lnbrMnnm || lotMatch?.[2];
     const lnbrSlno = targetAddressItem.lnbrSlno || lotMatch?.[3] || '0';
