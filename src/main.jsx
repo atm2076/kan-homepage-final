@@ -5103,6 +5103,7 @@ const quickMissingItems = [
   quickTradeType !== '매매' && !form.rent && '월세',
   !(form.room_bath || ROOM_BATH_DEFAULTS[quickRoomType]) && '방/욕실',
   photoUrls.length === 0 && '사진',
+  listingFloorConflict(quickFloor ? `${quickFloor}층 / 총 ${quickTotalFloor || form.floor_count || ''}층` : form.floor_info, form.total_floor_info, form.floor_count),
   ...((!String(entryTrade).includes('매매') && /원룸|미니투룸|미투|투룸|쓰리룸|주택|아파트|빌라|오피스텔/u.test(entryCategory)) ? [!entryValues.area && '전용면적', !/^(남동향|남서향|북동향|북서향|동향|서향|남향|북향)/u.test(entryValues.direction) && '방향', (entryValues.proposedArea || entryValues.proposedDirection) && '면적·방향 기본값 실제 확인'] : []),
 ].filter(Boolean);
 
@@ -5568,7 +5569,8 @@ setStaffProperties(data || []);
       }));
 
       setDetailFieldsOpen(true);
-      setStatus(`건축물대장 정보가 자동 입력되었습니다. ${buildingName || mainUse || '상세정보'} 값을 확인해주세요.`);
+      const floorConflict = listingFloorConflict(publicFloorInfo, totalFloorInfo, groundFloors);
+      setStatus(floorConflict ? `건축물대장 조회 완료. ${floorConflict}` : `건축물대장 정보가 자동 입력되었습니다. ${buildingName || mainUse || '상세정보'} 값을 확인해주세요.`);
     } catch (error) {
       setStatus(`건축물대장 서버 연결 중 오류가 발생했습니다: ${error.message || '알 수 없는 오류'}`);
     } finally {
@@ -6835,6 +6837,8 @@ async function deleteDuplicateProperty(property) {
     const storedFloorInfo = floorInfo;
     const roomBathText = quickRoomCount || quickBathCount ? `방 ${quickRoomCount || 0} / 욕실 ${quickBathCount || 0}` : '';
     const sourceForm = latestFormRef.current || form;
+    const floorConflict = listingFloorConflict(storedFloorInfo || sourceForm.floor_info, sourceForm.total_floor_info, sourceForm.floor_count);
+    if (floorConflict) { setStatus(floorConflict); return; }
     const resolvedEntry = resolveListingEntry(sourceForm, isStaffMode ? quickRoomType : (sourceForm.category || quickRoomType), isStaffMode ? quickTradeType : sourceForm.trade_type);
     if (resolvedEntry.proposedArea || resolvedEntry.proposedDirection) {
       const proposed = [resolvedEntry.proposedArea && '면적: ' + resolvedEntry.proposedArea, resolvedEntry.proposedDirection && '방향: ' + resolvedEntry.proposedDirection].filter(Boolean).join('\n');
@@ -8309,7 +8313,7 @@ if (isStaffMode && currentStaff?.code) {
                   <Field
                     label="총층수"
                     value={form.total_floor_info || form.floor_info}
-                    onChange={(v) => setLatestForm((prev) => ({ ...prev, total_floor_info: v, floor_info: v }))}
+                    onChange={(v) => setLatestForm((prev) => ({ ...prev, total_floor_info: v }))}
                     placeholder="지상 4층 / 지하 1층"
                   />
                 </div>
@@ -10778,6 +10782,14 @@ function resolveListingEntry(data, category, tradeType) {
   const proposedDirection = !direction ? defaults.direction : '';
   return {area: area || proposedArea, direction: direction || proposedDirection, proposedArea, proposedDirection};
 }
+function listingFloorConflict(floorInfo, totalInfo, groundCount) {
+  const current = String(floorInfo ?? '').split('/').map(v=>v.trim()).find(v=>/^\d+\s*층$/u.test(v));
+  const fromTotal = String(totalInfo ?? '').match(/(?:^|\s)(?:지상\s*|총\s*)?(\d+)\s*층/u)?.[1];
+  const fromFloor = String(floorInfo ?? '').match(/(?:총|지상)\s*(\d+)\s*층/u)?.[1];
+  const total = Number(String(groundCount ?? '').match(/^\s*(\d+)\s*$/u)?.[1] || fromTotal || fromFloor);
+  const actual = Number(current?.match(/\d+/u)?.[0]);
+  return Number.isFinite(actual) && Number.isFinite(total) && total > 0 && actual > total ? '해당 '+actual+'층이 건축물 총 '+total+'층을 초과합니다. 실제 층을 확인하세요.' : '';
+}
 function listingDirectionBasis(category, mainUse = '') {
   const type = String(category || "");
   if (/공동주택|다세대주택|연립주택|아파트/u.test(String(mainUse))) return "거실 기준";
@@ -10840,6 +10852,8 @@ function blogDirectionBasisValid(data) {
 }
 function validateNaverBlogAd({ body, normalized }) {
   const warnings = [];
+  const floorConflict = listingFloorConflict(normalized.floor, normalized.total_floors, normalized.raw?.floor_count);
+  if (floorConflict) warnings.push(floorConflict);
   const sectionTitles = [...body.matchAll(/^([^\n]+)$/gmu)]
     .map((match) => match[1])
     .filter((line) => /^(?:🏠|📍|🛋️|💳|📷|🙋|📋|📈|🏢|💹)/u.test(line));
