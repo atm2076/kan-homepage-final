@@ -1529,11 +1529,16 @@ requestAnimationFrame(() => {
       return;
     }
 
+    const pageSize = 500;
+    const allRows = [];
+    let fetchError = null;
+    for (let offset = 0; ; offset += pageSize) {
     let query = supabase
       .from('properties')
       .select(canManageAll ? '*' : PUBLIC_PROPERTY_COLUMNS)
       .order('is_featured', { ascending: false })
-      .order('created_at', { ascending: false });
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: true });
 
     if (!canManageAll) {
       query = query
@@ -1543,7 +1548,12 @@ requestAnimationFrame(() => {
         .eq('ad_visibility', '공개');
     }
 
-    const { data, error: fetchError } = await query;
+    const { data: page, error: pageError } = await query.range(offset, offset + pageSize - 1);
+    if (pageError) { fetchError = pageError; break; }
+    allRows.push(...(page || []));
+    if (!page || page.length < pageSize) break;
+    }
+    const data = allRows;
 
     if (fetchError) {
       console.error('공개 매물 조회 실패', fetchError);
@@ -5941,7 +5951,8 @@ setStaffStep(0);
   setDuplicateWarning(null);
     setAdminDetailProperty(property);
     setAdminDetailTab('public');
-    const editForm = propertyToForm(property);
+    setBulkText('');
+    const editForm = propertyToForm(recoverRentalFacts(property));
     latestFormRef.current = editForm;
     setLatestForm(editForm);
     setQuickRoomType(property.category || '원룸');
@@ -5960,8 +5971,8 @@ setStaffStep(0);
       floorText.match(/(\d+\s*호)/)?.[1]?.replace(/\s+/g, '') ||
       ''
     );
-    setQuickFloor(floorText.match(/(\d+)\s*층/)?.[1] || '');
-    setQuickTotalFloor(floorText.match(/총\s*(\d+)\s*층/)?.[1] || '');
+    setQuickFloor(floorText.split('/').map(v=>v.trim()).find(v=>/^\d+\s*층$/u.test(v))?.match(/\d+/u)?.[0] || '');
+    setQuickTotalFloor(String(property.floor_count || '').match(/^\d+$/u)?.[0] || String(property.total_floor_info || '').match(/(?:지상|총)\s*(\d+)\s*층/u)?.[1] || floorText.match(/(?:총|지상)\s*(\d+)\s*층/u)?.[1] || '');
     const roomBathMatch = String(property.room_bath || '').match(/방\s*(\d+).*욕실\s*(\d+)|(\d+)\s*\/\s*(\d+)/);
     setQuickRoomCount(roomBathMatch?.[1] || roomBathMatch?.[3] || '');
     setQuickBathCount(roomBathMatch?.[2] || roomBathMatch?.[4] || '');
@@ -6818,7 +6829,8 @@ async function deleteDuplicateProperty(property) {
     setStatus('저장 중입니다.');
     if (forceDuplicateSave) setDuplicateWarning(null);
 
-    const maintenanceAmount = normalizeManwon(form.maintenance_fee);
+    const sourceForm = latestFormRef.current || form;
+    const maintenanceAmount = normalizeManwon(sourceForm.maintenance_fee);
     const maintenanceItems = linesToArray(maintenanceItemsText);
     const maintenanceItemSuffix = maintenanceItems.length ? ` (포함 항목: ${maintenanceItems.join(', ')})` : '';
     const maintenanceText =
@@ -6836,7 +6848,6 @@ async function deleteDuplicateProperty(property) {
     ].filter(Boolean).join(' / ');
     const storedFloorInfo = floorInfo;
     const roomBathText = quickRoomCount || quickBathCount ? `방 ${quickRoomCount || 0} / 욕실 ${quickBathCount || 0}` : '';
-    const sourceForm = latestFormRef.current || form;
     const floorConflict = listingFloorConflict(storedFloorInfo || sourceForm.floor_info, sourceForm.total_floor_info, sourceForm.floor_count);
     if (floorConflict) { setStatus(floorConflict); return; }
     const resolvedEntry = resolveListingEntry(sourceForm, isStaffMode ? quickRoomType : (sourceForm.category || quickRoomType), isStaffMode ? quickTradeType : sourceForm.trade_type);
@@ -6856,8 +6867,8 @@ async function deleteDuplicateProperty(property) {
       parkingMemo
     ].filter(Boolean).join(' / ');
     const staffStatusValue = isStaffMode ? 'pending' : (POST_STATUS_OPTIONS.find((item) => item.label === postStatusLabel)?.value || 'pending');
-    const finalCategory = isStaffMode ? quickRoomType : (form.category || quickRoomType);
-    const finalTradeType = isStaffMode ? quickTradeType : (form.trade_type || quickTradeType);
+    const finalCategory = isStaffMode ? quickRoomType : (sourceForm.category || quickRoomType);
+    const finalTradeType = isStaffMode ? quickTradeType : (sourceForm.trade_type || quickTradeType);
     const finalRoomBath = isStaffMode ? (roomBathText || ROOM_BATH_DEFAULTS[finalCategory] || '') : (form.room_bath || ROOM_BATH_DEFAULTS[finalCategory] || '');
     const staffTitle = [
       quickTitleKeyword,
@@ -6869,7 +6880,7 @@ async function deleteDuplicateProperty(property) {
     ].filter(Boolean).join(' ');
     const saveForm = isStaffMode
       ? {
-          ...form,
+          ...sourceForm,
           title: form.title?.trim() || staffTitle || '직원 등록 매물',
           category: finalCategory,
           trade_type: finalTradeType,
@@ -6889,10 +6900,10 @@ async function deleteDuplicateProperty(property) {
           status: staffStatusValue,
         }
             : {
-          ...form,
+          ...sourceForm,
           area: resolvedEntry.area,
           direction: directionText,
-          floor_info: storedFloorInfo || form.floor_info
+          floor_info: storedFloorInfo || sourceForm.floor_info
         };
 
     if (!saveForm.title.trim()) {
@@ -6940,7 +6951,9 @@ updated_by: isStaffMode ? (currentStaff?.name || formForSave.staff_name || '직�
   updated_at: new Date().toISOString()
 };
 
-    if (!forceDuplicateSave) {
+    const original = editingId ? (properties.find(item=>String(item.id)===String(editingId)) || (String(adminDetailProperty?.id)===String(editingId) ? adminDetailProperty : null)) : null;
+    const identityChanged = !original || getPropertyDuplicateKey(original) !== getPropertyDuplicateKey(payload);
+    if (!forceDuplicateSave && (!editingId || identityChanged)) {
       const { data: duplicateSource, error: duplicateError } = await supabase
         .from('properties')
         .select(canEditExisting ? '*' : 'id,title,address,category,trade_type,floor_info,real_unit,status,listing_type,created_at')
@@ -7066,18 +7079,10 @@ const request = editingId && canEditExisting
         ...prev
       ]);
     }
-    setStatus(isStaffMode ? '임시저장 완료되었습니다. 대표 검수 후 홈페이지에 노출됩니다.' : (editingId ? '수정 완료되었습니다.' : '등록 완료되었습니다.'));
-   resetForm();
-if (isAdminMode && typeof refreshAdminPublishedProperties === 'function') {
-  try {
-    await refreshAdminPublishedProperties();
-  } catch (refreshError) {
-    console.error('대표 관리자 공개 지도 갱신 실패:', refreshError);
+    const successMessage = isStaffMode ? '임시저장 완료되었습니다. 대표 검수 후 홈페이지에 노출됩니다.' : (editingId ? '수정 완료되었습니다.' : '등록 완료되었습니다.');
+    resetForm();
     await reload();
-  }
-} else {
-  await reload();
-}
+    setStatus(successMessage);
 
 if (isStaffMode && currentStaff?.code) {
   await loadStaffProperties(currentStaff.code);
@@ -7538,7 +7543,7 @@ if (isStaffMode && currentStaff?.code) {
                           }}
                         />
                         <div className="two-cols">
-                          <Field label="면적(㎡)" value={entryValues.area} onChange={(v) => updateField('area', v)} placeholder="실제 면적" />
+                          <Field label="면적(㎡)" value={recordedAdValue(form.area)} onChange={(v) => updateField('area', v)} placeholder={entryValues.proposedArea || '실제 면적'} />
                           <Field label="방향" value={entryValues.direction} onChange={(v) => updateField('direction', v)} placeholder="실제 방향 및 기준" />
                         </div>
                         {(entryValues.proposedArea || entryValues.proposedDirection) && <p className="muted">기본값입니다. 실제와 다르면 수정하세요. 저장 시 확인합니다.</p>}
@@ -8318,7 +8323,7 @@ if (isStaffMode && currentStaff?.code) {
                   />
                 </div>
                 <div className="three-cols">
-                  <Field label="방향" value={entryValues.direction} onChange={(v) => { updateField('direction', v); setDirectionChoice(String(v).match(/^(남동향|남서향|북동향|북서향|동향|서향|남향|북향)/u)?.[1] || '확인필요'); }} placeholder="남향 / 방 기준" />
+                  <Field label="방향" value={recordedAdValue(form.direction)} onChange={(v) => { updateField('direction', v); setDirectionChoice(String(v).match(/^(남동향|남서향|북동향|북서향|동향|서향|남향|북향)/u)?.[1] || '확인필요'); }} placeholder={entryValues.proposedDirection || '실제 방향 및 기준'} />
                   <Field label="방/욕실" value={form.room_bath} onChange={(v) => updateField('room_bath', v)} placeholder="1/1" />
                   <Field label="주차" value={form.parking} onChange={(v) => updateField('parking', v)} placeholder="8대" />
                 </div>
