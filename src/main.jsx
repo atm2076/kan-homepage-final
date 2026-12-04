@@ -5101,6 +5101,7 @@ const quickMissingItems = [
   quickTradeType !== '매매' && !form.rent && '월세',
   !(form.room_bath || ROOM_BATH_DEFAULTS[quickRoomType]) && '방/욕실',
   photoUrls.length === 0 && '사진',
+  ...((!String(entryTrade).includes('매매') && /원룸|미니투룸|미투|투룸|쓰리룸|주택|아파트|빌라|오피스텔/u.test(entryCategory)) ? [!entryValues.area && '전용면적', !/^(남동향|남서향|북동향|북서향|동향|서향|남향|북향)/u.test(entryValues.direction) && '방향', (entryValues.proposedArea || entryValues.proposedDirection) && '면적·방향 기본값 실제 확인'] : []),
 ].filter(Boolean);
 
 const quickReady = quickMissingItems.length === 0;
@@ -5705,7 +5706,8 @@ function getPublishSnapshot() {
       ].filter(Boolean).join(' / ')
     : sourceForm.parking;
 
-  const directionText = formatListingDirection(sourceForm.direction, category, sourceForm.main_use);
+  const entry = resolveListingEntry(sourceForm, category, tradeType);
+  const directionText = entry.proposedDirection ? '' : formatListingDirection(entry.direction, category, sourceForm.main_use);
 
   const maintenanceText = isStaffMode
     ? (maintenanceType === "관리비없음" ? "관리비 없음" : maintenanceType === "확인필요" ? "관리비 확인 필요" : `관리비 ${normalizeManwon(sourceForm.maintenance_fee) || "확인 필요"} ${maintenanceType === "관리비포함" ? "포함" : "별도"}`)
@@ -5718,7 +5720,8 @@ function getPublishSnapshot() {
     floor_info: floorInfo || sourceForm.floor_info,
     move_in: moveInText || sourceForm.move_in,
     parking: parkingText || sourceForm.parking,
-    direction: directionText || sourceForm.direction,
+    area: entry.proposedArea ? '' : entry.area,
+    direction: directionText,
     maintenance_fee: maintenanceText || sourceForm.maintenance_fee,
     maintenance_includes: isStaffMode ? (sourceForm.maintenance_includes || maintenanceItemsText) : sourceForm.maintenance_includes,
     room_bath: sourceForm.room_bath || ROOM_BATH_DEFAULTS[category] || '',
@@ -8027,7 +8030,7 @@ if (isStaffMode && currentStaff?.code) {
               <section className="admin-section-block quick-check-box">
   <h4>입력자료 한눈에 확인</h4>
   <p className="muted">
-    저장하기 전에 제목, 가격, 주소, 방/욕실, 사진 수를 한 번에 확인하세요.
+    저장하기 전에 제목, 가격, 주소, 면적, 방향, 방/욕실, 사진 수를 한 번에 확인하세요.
   </p>
 <div className={quickReady ? 'quick-status ok' : 'quick-status warn'}>
   {quickReady
@@ -8081,8 +8084,12 @@ if (isStaffMode && currentStaff?.code) {
     </div>
 
     <div>
+      <span>전용면적</span>
+      <strong>{entryValues.area || '미입력'}{entryValues.proposedArea ? ' (실제 확인 필요)' : ''}</strong>
+    </div>
+    <div>
       <span>방향</span>
-      <strong>{form.direction || '주출입구 기준 확인 필요'}</strong>
+      <strong>{entryValues.direction ? formatListingDirection(entryValues.direction, entryCategory, form.main_use) : `미입력 / ${listingDirectionBasis(entryCategory, form.main_use)}`}{entryValues.proposedDirection ? ' (실제 확인 필요)' : ''}</strong>
     </div>
 
     <div>
