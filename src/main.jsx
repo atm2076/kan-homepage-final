@@ -5387,12 +5387,12 @@ setStaffProperties(data || []);
   function confirmEntryFacts() {
     const source = latestFormRef.current || form;
     const current = resolveListingEntry(source, entryCategory, entryTrade);
-    if (!current.area || !current.direction) {
-      setStatus('실제 전용면적과 방향을 먼저 입력하세요.');
+    if (!current.area && !current.direction) {
+      setStatus('실제 전용면적 또는 방향을 먼저 입력하세요.');
       return;
     }
     if (!window.confirm('실제 매물의 전용면적과 방향이 다음 값과 일치합니까?\n' + current.area + '\n' + current.direction + '\n일치하는 경우에만 확인하세요.')) return;
-    setLatestForm(prev => ({...prev, area: current.area, direction: formatListingDirection(current.direction, entryCategory, source.main_use)}));
+    setLatestForm(prev => ({...prev, ...(current.area ? {area: current.area} : {}), ...(current.direction ? {direction: formatListingDirection(current.direction, entryCategory, source.main_use)} : {})}));
     setStatus('면적·방향 확인 완료. 매물 저장 버튼을 눌러 홈페이지에 반영하세요.');
   }
   async function repairRecordedRentalFacts() {
@@ -6830,6 +6830,14 @@ async function deleteDuplicateProperty(property) {
     if (forceDuplicateSave) setDuplicateWarning(null);
 
     const sourceForm = latestFormRef.current || form;
+    const original = editingId
+      ? ((String(adminDetailProperty?.id) === String(editingId) ? adminDetailProperty : null) ||
+        (isStaffMode ? (staffProperties || []) : (properties || [])).find(item => String(item.id) === String(editingId)))
+      : null;
+    if (editingId && (!original || (!canEditExisting && !(isStaffMode && currentStaff?.code && String(original.staff_code || '') === String(currentStaff.code))))) {
+      setStatus('수정 대상 또는 수정 권한을 확인하지 못했습니다. 매물을 다시 불러온 후 수정하세요.');
+      return;
+    }
     const maintenanceAmount = normalizeManwon(sourceForm.maintenance_fee);
     const maintenanceItems = linesToArray(maintenanceItemsText);
     const maintenanceItemSuffix = maintenanceItems.length ? ` (포함 항목: ${maintenanceItems.join(', ')})` : '';
@@ -6848,9 +6856,20 @@ async function deleteDuplicateProperty(property) {
     ].filter(Boolean).join(' / ');
     const storedFloorInfo = floorInfo;
     const roomBathText = quickRoomCount || quickBathCount ? `방 ${quickRoomCount || 0} / 욕실 ${quickBathCount || 0}` : '';
-    const floorConflict = listingFloorConflict(storedFloorInfo || sourceForm.floor_info, sourceForm.total_floor_info, sourceForm.floor_count);
+    const floorConflict = listingFloorConflict(isStaffMode ? (storedFloorInfo || sourceForm.floor_info) : sourceForm.floor_info, sourceForm.total_floor_info, sourceForm.floor_count);
     if (floorConflict) { setStatus(floorConflict); return; }
     const resolvedEntry = resolveListingEntry(sourceForm, isStaffMode ? quickRoomType : (sourceForm.category || quickRoomType), isStaffMode ? quickTradeType : sourceForm.trade_type);
+    // Editing an existing record must not turn unverified suggestions into saved facts.
+    if (editingId) {
+      if (resolvedEntry.proposedArea) { resolvedEntry.area = String(sourceForm.area ?? '').trim(); resolvedEntry.proposedArea = ''; }
+      if (resolvedEntry.proposedDirection) { resolvedEntry.direction = String(sourceForm.direction ?? '').trim(); resolvedEntry.proposedDirection = ''; }
+      if (String(sourceForm.area ?? '').trim() !== String(original.area ?? '').trim() && recordedAdValue(sourceForm.area) && !normalizeRecordedArea({area: sourceForm.area}) && !String(sourceForm.trade_type || '').includes('매매')) {
+        setStatus('전용면적을 실제 숫자와 ㎡ 단위로 입력하세요.'); return;
+      }
+      if (String(sourceForm.direction ?? '').trim() !== String(original.direction ?? '').trim() && recordedAdValue(sourceForm.direction) && !normalizeRecordedDirection({direction: sourceForm.direction})) {
+        setStatus('방향을 동향·서향·남향·북향 등 실제 확인값으로 입력하세요.'); return;
+      }
+    }
     if (resolvedEntry.proposedArea || resolvedEntry.proposedDirection) {
       const proposed = [resolvedEntry.proposedArea && '면적: ' + resolvedEntry.proposedArea, resolvedEntry.proposedDirection && '방향: ' + resolvedEntry.proposedDirection].filter(Boolean).join('\n');
       if (!window.confirm('기본값이 실제 매물과 일치합니까?\n' + proposed + '\n확인하면 저장됩니다. 다르면 취소 후 실제 정보를 입력하세요.')) {
@@ -6903,7 +6922,7 @@ async function deleteDuplicateProperty(property) {
           ...sourceForm,
           area: resolvedEntry.area,
           direction: directionText,
-          floor_info: storedFloorInfo || sourceForm.floor_info
+          floor_info: sourceForm.floor_info
         };
 
     if (!saveForm.title.trim()) {
@@ -6920,7 +6939,9 @@ async function deleteDuplicateProperty(property) {
     const savedLatitude = normalizeCoordinate(saveForm.latitude);
     const savedLongitude = normalizeCoordinate(saveForm.longitude);
 
-    if (saveForm.address?.trim() && (savedLatitude === null || savedLongitude === null)) {
+    const addressChanged = Boolean(editingId) && String(original?.address ?? '').trim() !== String(saveForm.address ?? '').trim();
+    // An unchanged existing address must not block unrelated factual edits on a geocoding failure.
+    if (saveForm.address?.trim() && (addressChanged || (!editingId && (savedLatitude === null || savedLongitude === null)))) {
       try {
         setStatus('저장 전 지도 좌표를 확인하고 있습니다...');
         const coordinates = await geocodeAddressToCoordinates(saveForm.address);
@@ -6951,7 +6972,6 @@ updated_by: isStaffMode ? (currentStaff?.name || formForSave.staff_name || '직�
   updated_at: new Date().toISOString()
 };
 
-    const original = editingId ? (properties.find(item=>String(item.id)===String(editingId)) || (String(adminDetailProperty?.id)===String(editingId) ? adminDetailProperty : null)) : null;
     const identityChanged = !original || getPropertyDuplicateKey(original) !== getPropertyDuplicateKey(payload);
     if (!forceDuplicateSave && (!editingId || identityChanged)) {
       const { data: duplicateSource, error: duplicateError } = await supabase
@@ -7045,27 +7065,45 @@ updated_by: isStaffMode ? (currentStaff?.name || formForSave.staff_name || '직�
       }
     }
     
-const request = editingId && canEditExisting
-  ? supabase.from('properties').update(payload).eq('id', editingId)
-  : editingId && isStaffMode && currentStaff?.code
-    ? supabase
-        .from('properties')
-        .update(payload)
-        .eq('id', editingId)
-        .eq('staff_code', currentStaff.code)
-    : supabase.from('properties').insert(payload);
-
-   const { error } = await request;
-    if (error) {
-      setStatus(`저장 실패: ${error.message}`);
-      return;
-    }
-    if (editingId && canEditExisting) {
-      const {data: saved, error: readError} = await supabase.from('properties').select('id,area,direction').eq('id',editingId).maybeSingle();
-      if (readError || !saved || String(saved.area || '').trim() !== String(payload.area || '').trim() || String(saved.direction || '').trim() !== String(payload.direction || '').trim()) {
-        setStatus('저장된 면적·방향을 확인하지 못했습니다. 실제 저장 여부를 다시 확인하세요.');
+    try {
+      let request;
+      if (editingId) {
+        // Update only changed fields; preserve listing identity, photos, private data and status
+        // unless the form explicitly changed them. Never turn a failed edit into an insert.
+        const baseline = formToPayload(propertyToForm(original));
+        const patch = Object.fromEntries(Object.entries(payload).filter(([key, value]) =>
+          !['created_by', 'updated_at', 'updated_by'].includes(key) &&
+          JSON.stringify(value) !== JSON.stringify(Object.hasOwn(baseline, key) ? baseline[key] : original[key] ?? '')
+        ));
+        if (!addressChanged) {
+          for (const key of ['latitude', 'longitude', 'geocode_status', 'geocoded_at']) delete patch[key];
+        }
+        if (!Object.keys(patch).length) {
+          setStatus('변경된 내용이 없습니다. 수정할 값을 확인하세요.');
+          return;
+        }
+        patch.updated_by = payload.updated_by;
+        patch.updated_at = payload.updated_at;
+        request = supabase.from('properties').update(patch).eq('id', editingId);
+        if (!canEditExisting) request = request.eq('staff_code', currentStaff.code);
+        if (original.updated_at) request = request.eq('updated_at', original.updated_at);
+      } else {
+        request = supabase.from('properties').insert(payload);
+      }
+      const { data: saved, error } = await request.select('id,area,direction').single();
+      if (error || !saved) {
+        setStatus(`저장 실패: ${error?.message || '수정 대상 없음 또는 동시 수정'}`);
         return;
       }
+      if ((editingId && String(saved.id) !== String(editingId)) ||
+          String(saved.area ?? '').trim() !== String(payload.area ?? '').trim() ||
+          String(saved.direction ?? '').trim() !== String(payload.direction ?? '').trim()) {
+        setStatus('저장된 면적·방향이 입력값과 일치하지 않습니다. 수정 내용을 확인하세요.');
+        return;
+      }
+    } catch (error) {
+      setStatus(`저장 실패: ${error?.message || '네트워크 오류'}`);
+      return;
     }
 
     if (isStaffMode) {
@@ -7543,8 +7581,8 @@ if (isStaffMode && currentStaff?.code) {
                           }}
                         />
                         <div className="two-cols">
-                          <Field label="면적(㎡)" value={recordedAdValue(form.area)} onChange={(v) => updateField('area', v)} placeholder={entryValues.proposedArea || '실제 면적'} />
-                          <Field label="방향" value={entryValues.direction} onChange={(v) => updateField('direction', v)} placeholder="실제 방향 및 기준" />
+                          <Field label="면적(㎡)" value={form.area ?? ''} onChange={(v) => updateField('area', v)} placeholder={entryValues.proposedArea || '실제 면적'} />
+                          <Field label="방향" value={form.direction ?? ''} onChange={(v) => updateField('direction', v)} placeholder={entryValues.proposedDirection || '실제 방향 및 기준'} />
                         </div>
                         {(entryValues.proposedArea || entryValues.proposedDirection) && <p className="muted">기본값입니다. 실제와 다르면 수정하세요. 저장 시 확인합니다.</p>}
                       </section>
@@ -7877,7 +7915,7 @@ if (isStaffMode && currentStaff?.code) {
       placeholder="예: 정화조비, 건물청소비"
     />
 
-    {(isAdminMode || isStaffMode) && <div className="two-cols"><Field label="전용면적(㎡, 실제 확인값)" value={entryValues.area} onChange={(v) => updateField("area", v)} placeholder="실제 면적" /><Field label="건축물대장상 용도" value={form.main_use} onChange={(v) => updateField("main_use", v)} placeholder="예: 다가구주택" /></div>}
+    {(isAdminMode || isStaffMode) && <div className="two-cols"><Field label="전용면적(㎡, 실제 확인값)" value={form.area ?? ''} onChange={(v) => updateField("area", v)} placeholder={entryValues.proposedArea || '실제 면적'} /><Field label="건축물대장상 용도" value={form.main_use} onChange={(v) => updateField("main_use", v)} placeholder="예: 다가구주택" /></div>}
     <Field label="관리비 세부내역 (확인 후 입력)" value={form.maintenance_includes || ""} onChange={(v) => updateField("maintenance_includes", v)} placeholder="임대인 세부내역 미제공 또는 항목별 실제 금액" />
     <section className="quick-field-section">
       <h4>7. 층 / 호수</h4>
@@ -8314,7 +8352,7 @@ if (isStaffMode && currentStaff?.code) {
                 <summary>3. 상세정보 더 입력하기</summary>
                  {(entryValues.proposedArea || entryValues.proposedDirection) && <p className="muted">자동 제안값은 아직 저장된 정보가 아닙니다. 실제 매물과 일치하는지 확인한 후 <button type="button" className="small-btn" onClick={confirmEntryFacts}>실제와 일치 확인</button> 또는 직접 수정하고 저장하세요.</p>}
                 <div className="two-cols">
-                  <Field label="면적(㎡)" value={recordedAdValue(form.area)} onChange={(v) => updateField('area', v)} placeholder={entryValues.proposedArea || '실제 면적'} />
+                  <Field label="면적(㎡)" value={form.area ?? ''} onChange={(v) => updateField('area', v)} placeholder={entryValues.proposedArea || '실제 면적'} />
                   <Field
                     label="총층수"
                     value={form.total_floor_info || form.floor_info}
@@ -8323,7 +8361,7 @@ if (isStaffMode && currentStaff?.code) {
                   />
                 </div>
                 <div className="three-cols">
-                  <Field label="방향" value={recordedAdValue(form.direction)} onChange={(v) => { updateField('direction', v); setDirectionChoice(String(v).match(/^(남동향|남서향|북동향|북서향|동향|서향|남향|북향)/u)?.[1] || '확인필요'); }} placeholder={entryValues.proposedDirection || '실제 방향 및 기준'} />
+                  <Field label="방향" value={entryValues.proposedDirection && !recordedAdValue(form.direction) ? '' : (form.direction ?? '')} onChange={(v) => { updateField('direction', v); setDirectionChoice(String(v).match(/^(남동향|남서향|북동향|북서향|동향|서향|남향|북향)/u)?.[1] || '확인필요'); }} placeholder={entryValues.proposedDirection || '실제 방향 및 기준'} />
                   <Field label="방/욕실" value={form.room_bath} onChange={(v) => updateField('room_bath', v)} placeholder="1/1" />
                   <Field label="주차" value={form.parking} onChange={(v) => updateField('parking', v)} placeholder="8대" />
                 </div>
@@ -10775,7 +10813,7 @@ function listingEntryDefaults(data, category, tradeType) {
   const use = String(data.main_use || '').trim();
   if (String(tradeType || data.trade_type || '').includes('매매') ||
       (use && !/단독주택|다가구주택|다중주택/u.test(use))) return {area:'',direction:''};
-  const area = ({'원룸':'약 30㎡','미니투룸':'약 40㎡','미투':'약 40㎡','투룸':'약 50㎡'})[type] || '';
+  const area = ({'원룸':'약 30㎡','미니투룸':'약 40㎡','미투':'약 40㎡','투룸':'약 50㎡','쓰리룸':'약 60㎡','쓰리룸 이상':'약 60㎡'})[type] || '';
   return {area, direction: area ? '남향 / 방 기준' : ''};
 }
 function resolveListingEntry(data, category, tradeType) {
@@ -10798,7 +10836,7 @@ function listingFloorConflict(floorInfo, totalInfo, groundCount) {
 function listingDirectionBasis(category, mainUse = '') {
   const type = String(category || "");
   if (/공동주택|다세대주택|연립주택|아파트/u.test(String(mainUse))) return "거실 기준";
-  if (/^(원룸|미니투룸|미투|투룸)(?:\s+(?:월세|전세|반전세|임대|단기임대|단기))?$/u.test(type)) return "방 기준";
+  if (/^(원룸|미니투룸|미투|투룸|쓰리룸|쓰리룸 이상)(?:\s+(?:월세|전세|반전세|임대|단기임대|단기))?$/u.test(type)) return "방 기준";
   return /투룸|쓰리룸|주택|아파트|빌라|오피스텔|다가구|다세대|연립|원룸건물/u.test(type) ? "주실 기준" : "주출입구 기준";
 }
 function formatListingDirection(value, category, mainUse = '') {
