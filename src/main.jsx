@@ -6859,6 +6859,17 @@ async function deleteDuplicateProperty(property) {
     const floorConflict = listingFloorConflict(isStaffMode ? (storedFloorInfo || sourceForm.floor_info) : sourceForm.floor_info, sourceForm.total_floor_info, sourceForm.floor_count);
     if (floorConflict) { setStatus(floorConflict); return; }
     const resolvedEntry = resolveListingEntry(sourceForm, isStaffMode ? quickRoomType : (sourceForm.category || quickRoomType), isStaffMode ? quickTradeType : sourceForm.trade_type);
+    // Editing an existing record must not turn unverified suggestions into saved facts.
+    if (editingId) {
+      if (resolvedEntry.proposedArea) { resolvedEntry.area = String(sourceForm.area ?? '').trim(); resolvedEntry.proposedArea = ''; }
+      if (resolvedEntry.proposedDirection) { resolvedEntry.direction = String(sourceForm.direction ?? '').trim(); resolvedEntry.proposedDirection = ''; }
+      if (String(sourceForm.area ?? '').trim() !== String(original.area ?? '').trim() && recordedAdValue(sourceForm.area) && !normalizeRecordedArea({area: sourceForm.area}) && !String(sourceForm.trade_type || '').includes('매매')) {
+        setStatus('전용면적을 실제 숫자와 ㎡ 단위로 입력하세요.'); return;
+      }
+      if (String(sourceForm.direction ?? '').trim() !== String(original.direction ?? '').trim() && recordedAdValue(sourceForm.direction) && !normalizeRecordedDirection({direction: sourceForm.direction})) {
+        setStatus('방향을 동향·서향·남향·북향 등 실제 확인값으로 입력하세요.'); return;
+      }
+    }
     if (resolvedEntry.proposedArea || resolvedEntry.proposedDirection) {
       const proposed = [resolvedEntry.proposedArea && '면적: ' + resolvedEntry.proposedArea, resolvedEntry.proposedDirection && '방향: ' + resolvedEntry.proposedDirection].filter(Boolean).join('\n');
       if (!window.confirm('기본값이 실제 매물과 일치합니까?\n' + proposed + '\n확인하면 저장됩니다. 다르면 취소 후 실제 정보를 입력하세요.')) {
@@ -7570,8 +7581,8 @@ if (isStaffMode && currentStaff?.code) {
                           }}
                         />
                         <div className="two-cols">
-                          <Field label="면적(㎡)" value={recordedAdValue(form.area)} onChange={(v) => updateField('area', v)} placeholder={entryValues.proposedArea || '실제 면적'} />
-                          <Field label="방향" value={entryValues.direction} onChange={(v) => updateField('direction', v)} placeholder="실제 방향 및 기준" />
+                          <Field label="면적(㎡)" value={form.area ?? ''} onChange={(v) => updateField('area', v)} placeholder={entryValues.proposedArea || '실제 면적'} />
+                          <Field label="방향" value={form.direction ?? ''} onChange={(v) => updateField('direction', v)} placeholder={entryValues.proposedDirection || '실제 방향 및 기준'} />
                         </div>
                         {(entryValues.proposedArea || entryValues.proposedDirection) && <p className="muted">기본값입니다. 실제와 다르면 수정하세요. 저장 시 확인합니다.</p>}
                       </section>
@@ -7904,7 +7915,7 @@ if (isStaffMode && currentStaff?.code) {
       placeholder="예: 정화조비, 건물청소비"
     />
 
-    {(isAdminMode || isStaffMode) && <div className="two-cols"><Field label="전용면적(㎡, 실제 확인값)" value={entryValues.area} onChange={(v) => updateField("area", v)} placeholder="실제 면적" /><Field label="건축물대장상 용도" value={form.main_use} onChange={(v) => updateField("main_use", v)} placeholder="예: 다가구주택" /></div>}
+    {(isAdminMode || isStaffMode) && <div className="two-cols"><Field label="전용면적(㎡, 실제 확인값)" value={form.area ?? ''} onChange={(v) => updateField("area", v)} placeholder={entryValues.proposedArea || '실제 면적'} /><Field label="건축물대장상 용도" value={form.main_use} onChange={(v) => updateField("main_use", v)} placeholder="예: 다가구주택" /></div>}
     <Field label="관리비 세부내역 (확인 후 입력)" value={form.maintenance_includes || ""} onChange={(v) => updateField("maintenance_includes", v)} placeholder="임대인 세부내역 미제공 또는 항목별 실제 금액" />
     <section className="quick-field-section">
       <h4>7. 층 / 호수</h4>
@@ -8341,7 +8352,7 @@ if (isStaffMode && currentStaff?.code) {
                 <summary>3. 상세정보 더 입력하기</summary>
                  {(entryValues.proposedArea || entryValues.proposedDirection) && <p className="muted">자동 제안값은 아직 저장된 정보가 아닙니다. 실제 매물과 일치하는지 확인한 후 <button type="button" className="small-btn" onClick={confirmEntryFacts}>실제와 일치 확인</button> 또는 직접 수정하고 저장하세요.</p>}
                 <div className="two-cols">
-                  <Field label="면적(㎡)" value={recordedAdValue(form.area)} onChange={(v) => updateField('area', v)} placeholder={entryValues.proposedArea || '실제 면적'} />
+                  <Field label="면적(㎡)" value={form.area ?? ''} onChange={(v) => updateField('area', v)} placeholder={entryValues.proposedArea || '실제 면적'} />
                   <Field
                     label="총층수"
                     value={form.total_floor_info || form.floor_info}
@@ -8350,7 +8361,7 @@ if (isStaffMode && currentStaff?.code) {
                   />
                 </div>
                 <div className="three-cols">
-                  <Field label="방향" value={recordedAdValue(form.direction)} onChange={(v) => { updateField('direction', v); setDirectionChoice(String(v).match(/^(남동향|남서향|북동향|북서향|동향|서향|남향|북향)/u)?.[1] || '확인필요'); }} placeholder={entryValues.proposedDirection || '실제 방향 및 기준'} />
+                  <Field label="방향" value={form.direction ?? ''} onChange={(v) => { updateField('direction', v); setDirectionChoice(String(v).match(/^(남동향|남서향|북동향|북서향|동향|서향|남향|북향)/u)?.[1] || '확인필요'); }} placeholder={entryValues.proposedDirection || '실제 방향 및 기준'} />
                   <Field label="방/욕실" value={form.room_bath} onChange={(v) => updateField('room_bath', v)} placeholder="1/1" />
                   <Field label="주차" value={form.parking} onChange={(v) => updateField('parking', v)} placeholder="8대" />
                 </div>
