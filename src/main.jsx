@@ -6831,8 +6831,8 @@ async function deleteDuplicateProperty(property) {
 
     const sourceForm = latestFormRef.current || form;
     const original = editingId
-      ? ([...(properties || []), ...(staffProperties || [])].find(item => String(item.id) === String(editingId)) ||
-        (String(adminDetailProperty?.id) === String(editingId) ? adminDetailProperty : null))
+      ? ((String(adminDetailProperty?.id) === String(editingId) ? adminDetailProperty : null) ||
+        (isStaffMode ? (staffProperties || []) : (properties || [])).find(item => String(item.id) === String(editingId)))
       : null;
     if (editingId && (!original || (!canEditExisting && !(isStaffMode && currentStaff?.code && String(original.staff_code || '') === String(currentStaff.code))))) {
       setStatus('수정 대상 또는 수정 권한을 확인하지 못했습니다. 매물을 다시 불러온 후 수정하세요.');
@@ -6928,7 +6928,7 @@ async function deleteDuplicateProperty(property) {
     const savedLatitude = normalizeCoordinate(saveForm.latitude);
     const savedLongitude = normalizeCoordinate(saveForm.longitude);
 
-    const addressChanged = !editingId || String(original?.address ?? '').trim() !== String(saveForm.address ?? '').trim();
+    const addressChanged = Boolean(editingId) && String(original?.address ?? '').trim() !== String(saveForm.address ?? '').trim();
     // An unchanged existing address must not block unrelated factual edits on a geocoding failure.
     if (saveForm.address?.trim() && (addressChanged || (!editingId && (savedLatitude === null || savedLongitude === null)))) {
       try {
