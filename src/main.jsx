@@ -8314,7 +8314,7 @@ if (isStaffMode && currentStaff?.code) {
                 <summary>3. 상세정보 더 입력하기</summary>
                  {(entryValues.proposedArea || entryValues.proposedDirection) && <p className="muted">자동 제안값은 아직 저장된 정보가 아닙니다. 실제 매물과 일치하는지 확인한 후 <button type="button" className="small-btn" onClick={confirmEntryFacts}>실제와 일치 확인</button> 또는 직접 수정하고 저장하세요.</p>}
                 <div className="two-cols">
-                  <Field label="면적(㎡)" value={entryValues.area} onChange={(v) => updateField('area', v)} placeholder="실제 면적" />
+                  <Field label="면적(㎡)" value={recordedAdValue(form.area)} onChange={(v) => updateField('area', v)} placeholder={entryValues.proposedArea || '실제 면적'} />
                   <Field
                     label="총층수"
                     value={form.total_floor_info || form.floor_info}
