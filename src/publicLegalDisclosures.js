@@ -22,7 +22,7 @@ function recordedLabel(p, labels) {
   const values = [];
   for (const source of [p.legal_notice,p.description,p.summary]) {
     for (const line of clean(source).split(/\r?\n/u)) {
-      const match = line.match(/^\s*(?:[-•*]\s*)?([^:：]+)\s*[:：]\s*(.+?)\s*$/u);
+      const match = line.replace(/^\s*(?:[-•●▪*]\s*)?/u, '').replace(/\*\*/gu, '').match(/^\s*([^:：]+)\s*[:：]\s*(.+?)\s*$/u);
       if (match && labels.includes(match[1].trim()) && known(match[2])) values.push(known(match[2]));
     }
   }
@@ -31,14 +31,24 @@ function recordedLabel(p, labels) {
 }
 export function recoverRentalFacts(p = {}) {
   const result = {...p};
-  if (!/월세|전세|임대|단기|반전세/u.test(clean(p.trade_type))) return result;
+  if (!/월세|전세|임대|단기|반전세/u.test(clean(p.trade_type) || clean(p.category))) return result;
   const fill = (key, labels, validate = v=>v) => {
     if (known(result[key])) return;
     const value = recordedLabel(p,labels);
     if (value && validate(value)) result[key]=value;
   };
-  fill('area',['전용면적','전유면적'],area);
-  fill('direction',['방향'],v=>/^(?:남동향|남서향|북동향|북서향|동향|서향|남향|북향)(?:\s*[/,(]?\s*(?:방|거실|안방|침실|주실|주출입구|주된 출입구)\s*기준\s*\)?)?$/u.test(v));
+  // Prefer valid stored measurements, then explicit exclusive-area labels from this listing.
+  const savedArea = area(result.exclusive_area) || area(result.area);
+  const recoveredArea = area(recordedLabel(p,['전용면적','전유면적','전용면적(㎡)','전용면적 (㎡)']));
+  if (savedArea || recoveredArea) result.area = savedArea || recoveredArea;
+  const directionPattern = /^(?:남동향|남서향|북동향|북서향|동향|서향|남향|북향)(?:\s*[/,(]?\s*(?:방|거실|안방|침실|주실|주출입구|주된 출입구)\s*기준\s*\)?)?$/u;
+  const savedDirection = known(result.direction);
+  const recoveredDirection = recordedLabel(p,['방향','주실 방향','주실방향']);
+  if (!directionPattern.test(savedDirection) && directionPattern.test(recoveredDirection)) result.direction = recoveredDirection;
+  if (!first(result.direction_basis,result.direction_base,result.direction_standard)) {
+    const recordedBasis = recordedLabel(p,['방향 기준','방향기준','방향 기준점']);
+    if (/^(?:방|거실|안방|침실|주실|주출입구|주된 출입구)\s*기준$/u.test(recordedBasis)) result.direction_basis = recordedBasis;
+  }
   fill('main_use',['주용도','건축물 용도','중개대상물 종류'],v=>/^(?:단독주택|다가구주택|다중주택|공동주택|다세대주택|연립주택|아파트|오피스텔|업무시설|제[12]종 근린생활시설|근린생활시설|공장|창고시설|판매시설)(?:\s*\([^)]+\))?$/u.test(v));
   fill('approval_date',['사용승인일'],v=>/^\d{4}[-./년]\s*\d{1,2}[-./월]\s*\d{1,2}/u.test(v));
   fill('move_in',['입주가능일','입주 가능일']);
@@ -62,7 +72,7 @@ export function recoverRentalFacts(p = {}) {
 }
 export function normalizeRecordedDirection(p = {}) {
   const raw = known(p.direction);
-  if (!/^(?:남동향|남서향|북동향|북서향|동향|서향|남향|북향)$/u.test(raw)) return raw;
+  if (!/^(?:남동향|남서향|북동향|북서향|동향|서향|남향|북향)$/u.test(raw)) return /^(?:남동향|남서향|북동향|북서향|동향|서향|남향|북향)\s*[/,(]?\s*.*?기준\s*\)?$/u.test(raw) ? raw : '';
   const basis = first(p.direction_basis,p.direction_base,p.direction_standard);
   if (basis) return raw+' / '+basis;
   const roomRental = /^(원룸|미니투룸|미투|투룸)(?:\s+(?:월세|전세|반전세|임대|단기임대|단기))?$/u.test(clean(p.category))
