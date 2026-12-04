@@ -1,11 +1,12 @@
 import fs from 'node:fs';
+import { recoverRentalFacts, normalizeRecordedArea, normalizeRecordedDirection } from '../src/publicLegalDisclosures.js';
 
 const source = fs.readFileSync(new URL('../src/main.jsx', import.meta.url), 'utf8');
 const start = source.indexOf('function normalizeBlogText');
 const end = source.indexOf('async function copyAdvertisementText', start);
 if (start < 0 || end < 0) throw new Error('네이버 블로그 생성 함수 범위를 찾지 못했습니다.');
 
-const factory = new Function('OFFICE', `
+const factory = new Function('OFFICE', 'recoverRentalFacts', 'normalizeRecordedArea', 'normalizeRecordedDirection', `
   function cleanBlogBodyStart(text) { return String(text || '').trimStart(); }
   ${source.slice(start, end)}
   return { buildNaverBlogAd, renderNaverBlogHtml };
@@ -16,7 +17,7 @@ const { buildNaverBlogAd, renderNaverBlogHtml } = factory({
   broker: '테스트 중개사',
   address: '테스트 주소',
   regNo: '테스트 등록번호'
-});
+}, recoverRentalFacts, normalizeRecordedArea, normalizeRecordedDirection);
 
 const fixtures = [
   {
@@ -125,3 +126,8 @@ if (html.includes('<script>')) throw new Error('사진 설명 HTML 이스케이�
 if (photoAd.normalized.photo_captions[2] !== '주방') throw new Error('사진 설명 순서가 바뀌었습니다.');
 if (photoAd.body.indexOf('1번 사진') > photoAd.body.indexOf('핵심조건')) throw new Error('대표사진 위치 오류');
 console.log('사진 분산·옵션 제목·HTML 안전성: PASS');
+
+const recovered = buildNaverBlogAd({category:'원룸',trade_type:'월세',area:'확인 필요',direction:'확인 필요',legal_notice:'- **전용면적:** 31㎡\n- 방향: 남향(방 기준)'});
+if (recovered.normalized.legal_area !== '31㎡' || recovered.normalized.direction !== '남향') throw new Error('저장된 표시광고 면적·방향 복구 실패');
+if (recovered.warnings.some(w => w.startsWith('기본값 실제 매물 확인 필요:'))) throw new Error('복구된 값에 기본값 제안 오류');
+console.log('기존 매물 면적·방향 복구: PASS');
