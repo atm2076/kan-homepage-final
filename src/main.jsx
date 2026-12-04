@@ -6830,6 +6830,14 @@ async function deleteDuplicateProperty(property) {
     if (forceDuplicateSave) setDuplicateWarning(null);
 
     const sourceForm = latestFormRef.current || form;
+    const original = editingId
+      ? ([...(properties || []), ...(staffProperties || [])].find(item => String(item.id) === String(editingId)) ||
+        (String(adminDetailProperty?.id) === String(editingId) ? adminDetailProperty : null))
+      : null;
+    if (editingId && (!original || (!canEditExisting && !(isStaffMode && currentStaff?.code && String(original.staff_code || '') === String(currentStaff.code))))) {
+      setStatus('수정 대상 또는 수정 권한을 확인하지 못했습니다. 매물을 다시 불러온 후 수정하세요.');
+      return;
+    }
     const maintenanceAmount = normalizeManwon(sourceForm.maintenance_fee);
     const maintenanceItems = linesToArray(maintenanceItemsText);
     const maintenanceItemSuffix = maintenanceItems.length ? ` (포함 항목: ${maintenanceItems.join(', ')})` : '';
@@ -6848,7 +6856,7 @@ async function deleteDuplicateProperty(property) {
     ].filter(Boolean).join(' / ');
     const storedFloorInfo = floorInfo;
     const roomBathText = quickRoomCount || quickBathCount ? `방 ${quickRoomCount || 0} / 욕실 ${quickBathCount || 0}` : '';
-    const floorConflict = listingFloorConflict(storedFloorInfo || sourceForm.floor_info, sourceForm.total_floor_info, sourceForm.floor_count);
+    const floorConflict = listingFloorConflict(isStaffMode ? (storedFloorInfo || sourceForm.floor_info) : sourceForm.floor_info, sourceForm.total_floor_info, sourceForm.floor_count);
     if (floorConflict) { setStatus(floorConflict); return; }
     const resolvedEntry = resolveListingEntry(sourceForm, isStaffMode ? quickRoomType : (sourceForm.category || quickRoomType), isStaffMode ? quickTradeType : sourceForm.trade_type);
     if (resolvedEntry.proposedArea || resolvedEntry.proposedDirection) {
@@ -6903,7 +6911,7 @@ async function deleteDuplicateProperty(property) {
           ...sourceForm,
           area: resolvedEntry.area,
           direction: directionText,
-          floor_info: storedFloorInfo || sourceForm.floor_info
+          floor_info: sourceForm.floor_info
         };
 
     if (!saveForm.title.trim()) {
@@ -6920,7 +6928,9 @@ async function deleteDuplicateProperty(property) {
     const savedLatitude = normalizeCoordinate(saveForm.latitude);
     const savedLongitude = normalizeCoordinate(saveForm.longitude);
 
-    if (saveForm.address?.trim() && (savedLatitude === null || savedLongitude === null)) {
+    const addressChanged = !editingId || String(original?.address ?? '').trim() !== String(saveForm.address ?? '').trim();
+    // An unchanged existing address must not block unrelated factual edits on a geocoding failure.
+    if (saveForm.address?.trim() && (addressChanged || (!editingId && (savedLatitude === null || savedLongitude === null)))) {
       try {
         setStatus('저장 전 지도 좌표를 확인하고 있습니다...');
         const coordinates = await geocodeAddressToCoordinates(saveForm.address);
@@ -6951,7 +6961,6 @@ updated_by: isStaffMode ? (currentStaff?.name || formForSave.staff_name || '직�
   updated_at: new Date().toISOString()
 };
 
-    const original = editingId ? (properties.find(item=>String(item.id)===String(editingId)) || (String(adminDetailProperty?.id)===String(editingId) ? adminDetailProperty : null)) : null;
     const identityChanged = !original || getPropertyDuplicateKey(original) !== getPropertyDuplicateKey(payload);
     if (!forceDuplicateSave && (!editingId || identityChanged)) {
       const { data: duplicateSource, error: duplicateError } = await supabase
@@ -7045,27 +7054,45 @@ updated_by: isStaffMode ? (currentStaff?.name || formForSave.staff_name || '직�
       }
     }
     
-const request = editingId && canEditExisting
-  ? supabase.from('properties').update(payload).eq('id', editingId)
-  : editingId && isStaffMode && currentStaff?.code
-    ? supabase
-        .from('properties')
-        .update(payload)
-        .eq('id', editingId)
-        .eq('staff_code', currentStaff.code)
-    : supabase.from('properties').insert(payload);
-
-   const { error } = await request;
-    if (error) {
-      setStatus(`저장 실패: ${error.message}`);
-      return;
-    }
-    if (editingId && canEditExisting) {
-      const {data: saved, error: readError} = await supabase.from('properties').select('id,area,direction').eq('id',editingId).maybeSingle();
-      if (readError || !saved || String(saved.area || '').trim() !== String(payload.area || '').trim() || String(saved.direction || '').trim() !== String(payload.direction || '').trim()) {
-        setStatus('저장된 면적·방향을 확인하지 못했습니다. 실제 저장 여부를 다시 확인하세요.');
+    try {
+      let request;
+      if (editingId) {
+        // Update only changed fields; preserve listing identity, photos, private data and status
+        // unless the form explicitly changed them. Never turn a failed edit into an insert.
+        const baseline = formToPayload(propertyToForm(original));
+        const patch = Object.fromEntries(Object.entries(payload).filter(([key, value]) =>
+          !['created_by', 'updated_at', 'updated_by'].includes(key) &&
+          JSON.stringify(value) !== JSON.stringify(Object.hasOwn(baseline, key) ? baseline[key] : original[key] ?? '')
+        ));
+        if (!addressChanged) {
+          for (const key of ['latitude', 'longitude', 'geocode_status', 'geocoded_at']) delete patch[key];
+        }
+        if (!Object.keys(patch).length) {
+          setStatus('변경된 내용이 없습니다. 수정할 값을 확인하세요.');
+          return;
+        }
+        patch.updated_by = payload.updated_by;
+        patch.updated_at = payload.updated_at;
+        request = supabase.from('properties').update(patch).eq('id', editingId);
+        if (!canEditExisting) request = request.eq('staff_code', currentStaff.code);
+        if (original.updated_at) request = request.eq('updated_at', original.updated_at);
+      } else {
+        request = supabase.from('properties').insert(payload);
+      }
+      const { data: saved, error } = await request.select('id,area,direction').single();
+      if (error || !saved) {
+        setStatus(`저장 실패: ${error?.message || '수정 대상 없음 또는 동시 수정'}`);
         return;
       }
+      if ((editingId && String(saved.id) !== String(editingId)) ||
+          String(saved.area ?? '').trim() !== String(payload.area ?? '').trim() ||
+          String(saved.direction ?? '').trim() !== String(payload.direction ?? '').trim()) {
+        setStatus('저장된 면적·방향이 입력값과 일치하지 않습니다. 수정 내용을 확인하세요.');
+        return;
+      }
+    } catch (error) {
+      setStatus(`저장 실패: ${error?.message || '네트워크 오류'}`);
+      return;
     }
 
     if (isStaffMode) {
