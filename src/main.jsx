@@ -435,31 +435,27 @@ function getInitialPropertyRegistrant(property = {}) {
 }
 
 function normalizeDuplicateAddress(value) {
-  return String(value || '')
-    .replace(/\([^)]*\)/g, '')
-    .replace(/경상북도/g, '경북')
-    .replace(/대한민국/g, '')
-    .replace(/[^\p{L}\p{N}]/gu, '')
-    .replace(/^경북/, '')
-    .toLowerCase();
+  return String(value || '').replace(/\([^)]*\)/g, '').replace(/경상북도/g, '경북').replace(/대한민국/g, '').replace(/[^\p{L}\p{N}-]/gu, '').replace(/^경북/, '').toLowerCase();
 }
 
-function normalizeDuplicateUnit(value) {
-  const raw = String(value || '').trim();
+function normalizeDuplicateUnit(value, allowBare = false) {
+  const raw = String(value ?? '').trim();
   if (!raw) return '';
-  const hoMatch = raw.match(/(\d+)\s*호/);
-  if (hoMatch) return hoMatch[1];
-  const numbers = raw.match(/\d+/g);
-  if (!numbers?.length) return '';
-  return numbers[numbers.length - 1];
+  if (allowBare && /^\d+[A-Za-z]?$/u.test(raw)) return raw !== '0' ? raw.toUpperCase() : '';
+  const matches = [...raw.matchAll(/(?:^|[\s/:：,(])(\d+[A-Za-z]?)\s*호(?=$|[\s/),])/gu)].map(m => m[1].toUpperCase());
+  const internal = [...raw.matchAll(/(?:내부\s*호수|실제\s*호수|호수|호실)\s*[:：]\s*(\d+[A-Za-z]?)(?=$|[\s/),])/gu)].map(m => m[1].toUpperCase());
+  const units = [...new Set([...matches,...internal].filter(v => v !== '0'))];
+  return units.length === 1 ? units[0] : '';
 }
 
 function getPropertyDuplicateParts(property = {}) {
-  const addressUnitSource = String(property.address || '').includes('호') ? property.address : '';
-  const unitSource = [property.real_unit, property.unit, property.detail_address, property.floor_info, addressUnitSource].filter(Boolean).join(' ');
+  // Only explicit unit fields may contain a bare number. A floor count is never a unit.
+  const direct = [property.real_unit, property.unit].map(v => normalizeDuplicateUnit(v, true)).filter(Boolean);
+  const explicit = [property.detail_address, property.floor_info, property.address].map(v => normalizeDuplicateUnit(v)).filter(Boolean);
+  const units = [...new Set(direct.length ? direct : explicit)];
   return {
     address: normalizeDuplicateAddress(property.address),
-    unit: normalizeDuplicateUnit(unitSource),
+    unit: units.length === 1 ? units[0] : '',
     category: String(property.category || '').replace(/\s+/g, '').toLowerCase(),
     tradeType: String(property.trade_type || '').replace(/\s+/g, '').toLowerCase()
   };
@@ -518,20 +514,27 @@ function toPublicProperties(list = []) {
 
 function findDuplicateProperty(target, list = [], ignoreId) {
   const targetParts = getPropertyDuplicateParts(target);
-  if (!targetParts.address || !targetParts.category || !targetParts.tradeType) return null;
-
-  return list.find((item) => {
+  if (!targetParts.address || !targetParts.unit || !targetParts.category || !targetParts.tradeType) return null;
+  const targetKey = getPropertyDuplicateKey(target);
+  return list.find(item => {
     if (ignoreId && String(item.id) === String(ignoreId)) return false;
     const parts = getPropertyDuplicateParts(item);
-    if (!parts.address || !parts.category || !parts.tradeType) return false;
-    const sameBase =
-      parts.address === targetParts.address &&
-      parts.category === targetParts.category &&
-      parts.tradeType === targetParts.tradeType;
-    if (!sameBase) return false;
-    if (!targetParts.unit || !parts.unit) return true;
-    return parts.unit === targetParts.unit;
+    return Boolean(parts.unit && parts.address && parts.category && parts.tradeType && getPropertyDuplicateKey(item) === targetKey);
   }) || null;
+}
+
+function groupConfirmedDuplicates(properties = []) {
+  const grouped = new Map();
+  for (const property of properties || []) {
+    if (!property?.id) continue;
+    const parts = getPropertyDuplicateParts(property);
+    if (!parts.address || !parts.unit || !parts.category || !parts.tradeType) continue;
+    const key = getPropertyDuplicateKey(property);
+    if (!grouped.has(key)) grouped.set(key, []);
+    const group = grouped.get(key);
+    if (!group.some(item => String(item.id) === String(property.id))) group.push(property);
+  }
+  return [...grouped.values()].filter(group => group.length >= 2);
 }
 
 function dedupePublicProperties(list = []) {
@@ -4739,66 +4742,7 @@ const [buildingLedgerSearching, setBuildingLedgerSearching] = useState(false);
         ])
     ).values()
   );
-const duplicatePropertyGroups = useMemo(() => {
-  const grouped = new Map();
-  const allItems = [...(properties || [])];
-
-  let reviewItems = [];
-
-  try {
-    reviewItems = JSON.parse(
-      localStorage.getItem('kanDuplicateReviewItems') || '[]'
-    );
-  } catch (error) {
-    console.error('중복매물 확인목록 불러오기 실패:', error);
-    reviewItems = [];
-  }
-
-  for (const item of reviewItems) {
-    if (
-      item?.id &&
-      !allItems.some(
-        (property) => String(property?.id) === String(item.id)
-      )
-    ) {
-      allItems.push(item);
-    }
-  }
-
-  for (const property of allItems) {
-    const parts = getPropertyDuplicateParts(property);
-    const address = String(parts?.address || '').trim();
-    const unit = String(parts?.unit || '').trim();
-
-    if (!address || !unit) continue;
-
-    const key = `${address}__${unit}`;
-
-    if (!grouped.has(key)) {
-      grouped.set(key, []);
-    }
-
-    const group = grouped.get(key);
-
-    if (
-      !group.some(
-        (item) => String(item?.id) === String(property?.id)
-      )
-    ) {
-      group.push(property);
-    }
-  }
-
-  const reviewIds = reviewItems.map((item) => String(item?.id));
-
-  return Array.from(grouped.values()).filter(
-    (group) =>
-      group.length >= 2 ||
-      group.some((item) =>
-        reviewIds.includes(String(item?.id))
-      )
-  );
-}, [properties, duplicateWarning, duplicateManagerOpen]);
+const duplicatePropertyGroups = useMemo(() => groupConfirmedDuplicates(properties), [properties]);
 
 // AI 관리센터 1단계 V3
 const aiAuditRows = useMemo(() => (properties || []).map((property) => {
@@ -9705,13 +9649,11 @@ const facebookText = [facebookAd.title, facebookAd.body].filter(Boolean).join('\
                           </div>
 
                           <div>
-                            {duplicateParts?.address ||
-                              firstProperty?.address ||
-                              '-'}
+                            {firstProperty?.address || '-'}
                           </div>
 
                           <div>
-                            호수: {duplicateParts?.unit || '-'}
+                            호수: {duplicateParts?.unit || '-'} · {firstProperty?.category || '-'} / {firstProperty?.trade_type || '-'}
                           </div>
                         </div>
 
