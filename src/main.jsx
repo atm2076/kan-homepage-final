@@ -4543,19 +4543,23 @@ function AddressLedgerSearchSection({
                   setAddressResults([]);
                   setStatus('주소를 선택했습니다. 지도 좌표를 확인하고 있습니다...');
 
+                  const updateAddressStatus = (message) => {
+                    setStatus((current) => current.includes('건축물대장') ? current : message);
+                  };
+
                   try {
                     const coordinates = await geocodeAddressToCoordinates(selectedAddress);
                     updateField('latitude', coordinates.latitude);
                     updateField('longitude', coordinates.longitude);
                     updateField('geocode_status', coordinates.geocode_status);
                     updateField('geocoded_at', coordinates.geocoded_at);
-                    setStatus('주소와 지도 좌표를 저장할 준비가 완료됐습니다.');
+                    updateAddressStatus('주소와 지도 좌표를 저장할 준비가 완료됐습니다.');
                   } catch (coordinateError) {
                     updateField('latitude', null);
                     updateField('longitude', null);
                     updateField('geocode_status', 'failed');
                     updateField('geocoded_at', null);
-                    setStatus(`주소는 선택됐지만 지도 좌표를 찾지 못했습니다: ${coordinateError?.message || '알 수 없는 오류'}`);
+                    updateAddressStatus(`주소는 선택됐지만 지도 좌표를 찾지 못했습니다: ${coordinateError?.message || '알 수 없는 오류'}`);
                   }
                 }}
               >
@@ -4572,7 +4576,7 @@ function AddressLedgerSearchSection({
             <span>{selectedAddressItem ? '선택한 주소' : '주소 검색 결과를 선택하면 건축물대장 조회가 가능합니다.'}</span>
             {selectedAddressItem && <strong>{selectedAddressLabel}</strong>}
           </div>
-          <button type="button" className="address-search-button ledger-button" onClick={() => fetchBuildingLedger()} disabled={buildingLedgerSearching || !selectedAddressItem}>
+          <button type="button" className="address-search-button ledger-button" onClick={fetchBuildingLedger} disabled={buildingLedgerSearching || !selectedAddressItem}>
             {buildingLedgerSearching ? '대장조회중...' : '건축물대장 조회'}
           </button>
         </div>
@@ -4685,7 +4689,13 @@ const [quickRoomType, setQuickRoomType] = useState('원룸');
   const [postStatusLabel, setPostStatusLabel] = useState(POST_STATUS_OPTIONS[0].label);
   const [addressResults, setAddressResults] = useState([]);
 const [addressSearching, setAddressSearching] = useState(false);
-  const [selectedAddressItem, setSelectedAddressItem] = useState(null);
+  const [selectedAddressItem, setSelectedAddressState] = useState(null);
+  const selectedAddressRef = useRef(null);
+
+  function setSelectedAddressItem(item) {
+    selectedAddressRef.current = item;
+    setSelectedAddressState(item);
+  }
 const [buildingLedgerSearching, setBuildingLedgerSearching] = useState(false);
   const [detailFieldsOpen, setDetailFieldsOpen] = useState(false);
   const [quickTitleKeyword, setQuickTitleKeyword] = useState('');
@@ -5519,17 +5529,16 @@ setStaffProperties(data || []);
       setAddressSearching(false);
     }
   }
-  async function fetchBuildingLedger(addressItem = selectedAddressItem) {
-    const isClickEvent = addressItem && typeof addressItem.preventDefault === 'function';
-    if (isClickEvent) addressItem.preventDefault();
-
-    const targetAddressItem = isClickEvent ? selectedAddressItem : (addressItem || selectedAddressItem);
+  async function fetchBuildingLedger() {
+    const targetAddressItem = selectedAddressRef.current;
 
     if (!targetAddressItem) {
       setStatus('먼저 주소검색 후 주소를 선택해주세요.');
       return;
     }
 
+    const address = targetAddressItem.roadAddr || targetAddressItem.jibunAddr;
+    const isCurrentAddress = () => selectedAddressRef.current === targetAddressItem && latestFormRef.current.address === address;
     const jibunText = String(targetAddressItem.jibunAddr || '').replace(/\s*\([^)]*\)\s*$/u, '').trim();
     const lotMatch = jibunText.match(/(?:^|\s)(산\s*)?(\d+)(?:\s*-\s*(\d+))?\s*$/u);
     const admCd = targetAddressItem.admCd;
@@ -5549,6 +5558,7 @@ setStaffProperties(data || []);
       const query = new URLSearchParams({ admCd, lnbrMnnm, lnbrSlno, mtYn });
       const response = await fetch(`/api/building-ledger?${query.toString()}`);
       const data = await response.json();
+      if (!isCurrentAddress()) return;
 
       if (!response.ok || !data.ok) {
         setStatus(data.message || '건축물대장 조회 중 오류가 발생했습니다.');
@@ -5622,7 +5632,9 @@ setStaffProperties(data || []);
       const floorConflict = listingFloorConflict(publicFloorInfo, totalFloorInfo, groundFloors);
       setStatus(floorConflict ? `건축물대장 조회 완료. ${floorConflict}` : `건축물대장 정보가 자동 입력되었습니다. ${buildingName || mainUse || '상세정보'} 값을 확인해주세요.`);
     } catch (error) {
-      setStatus(`건축물대장 서버 연결 중 오류가 발생했습니다: ${error.message || '알 수 없는 오류'}`);
+      if (isCurrentAddress()) {
+        setStatus(`건축물대장 서버 연결 중 오류가 발생했습니다: ${error.message || '알 수 없는 오류'}`);
+      }
     } finally {
       setBuildingLedgerSearching(false);
     }

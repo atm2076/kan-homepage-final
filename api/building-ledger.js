@@ -95,10 +95,9 @@ export default async function handler(req, res) {
     let sigunguCd = inputSigunguCd;
     let bjdongCd = inputBjdongCd;
 
-    if ((!sigunguCd || !bjdongCd) && admCd && String(admCd).length >= 10) {
-      const code = String(admCd);
-      sigunguCd = code.slice(0, 5);
-      bjdongCd = code.slice(5, 10);
+    if ((!sigunguCd || !bjdongCd) && typeof admCd === "string" && /^\d{10}$/.test(admCd)) {
+      sigunguCd ||= admCd.slice(0, 5);
+      bjdongCd ||= admCd.slice(5);
     }
 
     const bun = pad4(inputBun || lnbrMnnm);
@@ -135,7 +134,7 @@ export default async function handler(req, res) {
     let data;
     try {
       data = JSON.parse(text);
-    } catch (error) {
+    } catch {
       return res.status(502).json({
         ok: false,
         message: "건축물대장 공공데이터 API 오류: " +
@@ -156,7 +155,7 @@ export default async function handler(req, res) {
         resultCode,
         message: "건축물대장 공공데이터 API 오류: " +
           (resultCode || "HTTP " + response.status) +
-          (header?.resultMsg ? " (" + String(header.resultMsg).slice(0, 150) + ")" : "")
+          " (인증키, 활용신청 및 API 상태 확인)"
       });
     }
     if (!items.length) {
@@ -191,10 +190,10 @@ export default async function handler(req, res) {
       items
     });
   } catch (error) {
-    return res.status(500).json({
+    const timedOut = error.name === "TimeoutError";
+    return res.status(timedOut ? 504 : 502).json({
       ok: false,
-      message: "건축물대장 조회 중 오류가 발생했습니다.",
-      error: error.name === "TimeoutError" ? "공공데이터 서버 응답 시간 초과" : "API 연결 실패"
+      message: timedOut ? "건축물대장 공공데이터 서버 응답 시간이 초과됐습니다." : "건축물대장 공공데이터 서버에 연결하지 못했습니다."
     });
   }
 }
