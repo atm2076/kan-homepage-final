@@ -4,7 +4,7 @@ import { supabase, isSupabaseReady } from './supabaseClient';
 import GumiVacancyImport from './GumiVacancyImport';
 import AIConsultation, { AIConsultationCallout, ViewingRequestsAdmin, openAiConsultation } from './AIConsultation';
 import './styles.css';
-import { publicLegalDisclosures, recoverRentalFacts, normalizeRecordedDirection, normalizeRecordedArea, normalizeMaintenanceText, splitBuildingUse, formatBuildingUse } from './publicLegalDisclosures.js';
+import { publicLegalDisclosures, recoverRentalFacts, normalizeRecordedDirection, normalizeRecordedArea, normalizeMaintenanceText, splitBuildingUse, formatBuildingUse, isMultiFamilyBuildingSale, isOwnerlessMultiFamilySale } from './publicLegalDisclosures.js';
 
 // 직원 등록 화면은 변경 전 한 화면 간단등록 양식으로 고정합니다.
 // 10단계 위저드는 기록으로 남겨두되 직원에게 표시하지 않습니다.
@@ -4626,6 +4626,8 @@ function withAdvertisingChannelTag(tags, channelTag, completed) {
 
 function AdminModal({ mode, setMode, isAdmin, setIsAdmin, onClose, properties, reload, refreshAdminPublishedProperties }) {
   const [password, setPassword] = useState('');
+  const [ownerEmail, setOwnerEmail] = useState('');
+  const [ownerLoginBusy, setOwnerLoginBusy] = useState(false);
   const [form, setForm] = useState(() => mode === 'staff'
     ? { ...emptyForm, convenienceText: '', safetyText: '', educationText: '' }
     : emptyForm);
@@ -4718,7 +4720,6 @@ const [buildingLedgerSearching, setBuildingLedgerSearching] = useState(false);
     }
   });
   const lookupInputRef = useRef(null);
-  const adminPassword = import.meta.env.VITE_ADMIN_PASSWORD || ['3', '8', '8', '3'].join('');
   const staffPassword = import.meta.env.VITE_STAFF_PASSWORD || ['0', '0', '0', '0'].join('');
   const isStaffMode = mode === 'staff';
   const isAdminMode = mode === 'admin';
@@ -5053,6 +5054,8 @@ async function copyAiAdText(text, label) {
 // Check the actual admin inputs, not inferred rental defaults or advertising copy.
 const adminIsLand = /^(토지|임야)(?:\s|매매|$)/u.test(String(form.category || ''));
 const adminWholeBuilding = /원룸건물|다가구\s*매매|건물\s*매매/u.test(String(form.category || ''));
+const adminMultiFamilySale = isMultiFamilyBuildingSale(form);
+const adminOwnerlessSale = isOwnerlessMultiFamilySale(form);
 const adminDirection = String(form.direction || '').match(/^(남동향|남서향|북동향|북서향|동향|서향|남향|북향)(?:\s*[/()]?\s*(.*?기준)\s*\)?)?$/u);
 const adminRooms = readAdminRoomCounts(form.room_bath);
 const adminHousing = /주택|주거|오피스텔|기숙사|고시원/u.test(String(form.main_use || '')) || /원룸|미투|미니투룸|투룸|쓰리룸|아파트|빌라|다가구/u.test(String(form.category || ''));
@@ -5061,7 +5064,8 @@ const adminLegalMissing = isAdminMode && entryMode !== 'simple' ? [
   !/\d/u.test(recordedAdValue(form.area)) && '면적',
   ...(!adminIsLand ? [
     !adminDirection && '방향',
-    (!adminDirection?.[2] || !(adminHousing ? /^(?:주실|거실|안방|방|침실)(?:\s*창)?\s*기준$/u : /^(?:주출입구|주된 출입구|주 출입구)\s*기준$/u).test(adminDirection[2])) && '방향 기준',
+    (!adminDirection?.[2] || !(adminOwnerlessSale ? /^(?:주출입구|주된 출입구|주 출입구)\s*기준$/u : adminHousing ? /^(?:주실|거실|안방|방|침실)(?:\s*창)?\s*기준$/u : /^(?:주출입구|주된 출입구|주 출입구)\s*기준$/u).test(adminDirection[2])) && '방향 기준',
+    adminMultiFamilySale && !String(form.owner_unit || '').trim() && '주인세대 여부',
     adminHousing && !/^\d+$/u.test(adminRooms.rooms) && '방 수',
     !/^\d+$/u.test(adminRooms.baths) && (adminHousing ? '욕실 수' : '화장실 수'),
     !(/\d/u.test(String(form.total_floor_info || form.floor_count || '')) || /(?:총|지상)\s*\d+\s*층/u.test(String(form.floor_info || ''))) && '총층수',
@@ -5136,6 +5140,52 @@ const ledgerPreviewItems = [
   ['대지면적', form.land_area]
 ].filter(([, value]) => String(value || '').trim());
 
+  async function verifyOwnerSession(session) {
+    if (!session?.access_token) return false;
+    const response=await fetch('/api/gumi-vacancy-import',{
+      method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+session.access_token},
+      body:JSON.stringify({action:'check_admin_session'})
+    });
+    const result=await response.json();
+    if(!response.ok || !result.authorized) throw new Error(result.error || '대표 관리자 권한을 확인하지 못했습니다.');
+    return true;
+  }
+
+  useEffect(() => {
+    if (!isAdminMode || !isSupabaseReady) return;
+    let active=true;
+    let generation=0;
+    const validate=async session=>{
+      const version=++generation;
+      try {
+        const verified=await verifyOwnerSession(session);
+        if(active&&version===generation) {
+          setIsAdmin(verified);
+          if(verified) setOwnerEmail(session.user?.email||'');
+        }
+      } catch(error) {
+        if(active&&version===generation) {setIsAdmin(false);setStatus(error.message);}
+      }
+    };
+    setIsAdmin(false);
+    supabase.auth.getSession().then(({data})=>{if(active) void validate(data?.session);});
+    const {data:sub}=supabase.auth.onAuthStateChange((event,session)=>{
+      if(event==='SIGNED_OUT'||!session) {generation++;if(active)setIsAdmin(false);return;}
+      if(event==='SIGNED_IN'||event==='TOKEN_REFRESHED'||event==='USER_UPDATED') setTimeout(()=>{if(active)void validate(session);},0);
+    });
+    return ()=>{active=false;generation++;sub?.subscription?.unsubscribe();};
+  },[isAdminMode,setIsAdmin]);
+
+  async function ownerLogout() {
+    setIsAdmin(false);
+    setPassword('');
+    if(isSupabaseReady) {
+      const {error}=await supabase.auth.signOut({scope:'local'});
+      if(error) setStatus('로그아웃 처리 확인 필요: '+error.message);
+      else setStatus('로그아웃했습니다.');
+    }
+  }
+
   useEffect(() => {
     if (!isAdmin || !isAdminMode || adminView !== 'lookup') return;
     window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
@@ -5187,7 +5237,8 @@ const ledgerPreviewItems = [
     updateField('room_bath', `방 ${defaults[1]} / 욕실 ${defaults[2]}`);
   }, [quickRoomType, isStaffMode, editingId]);
 
-function chooseMode(nextMode) {
+async function chooseMode(nextMode) {
+  if(nextMode==='staff' && isSupabaseReady) {const {error}=await supabase.auth.signOut({scope:'local'});if(error){setStatus('대표 세션 종료 실패. 다시 시도해주세요.');return;}}
   // Staff's new listing begins with no unverified options selected.
   if (nextMode === 'staff' && !editingId) {
     setLatestForm((prev) => ({ ...prev, convenienceText: '', safetyText: '', educationText: '' }));
@@ -5312,8 +5363,34 @@ setStaffProperties(data || []);
 }
     async function login(e) {
     e.preventDefault();
-    const expectedPassword = isStaffMode ? staffPassword : adminPassword;
-   if (password === expectedPassword) {
+    if(isAdminMode) {
+      if(ownerLoginBusy) return;
+      if(!isSupabaseReady) {setStatus('인증 서버에 연결할 수 없습니다.');return;}
+      if(!ownerEmail.trim()||!password) {setStatus('대표 관리자 이메일과 비밀번호를 입력해주세요.');return;}
+      setOwnerLoginBusy(true);
+      setStatus('서버에서 대표 권한을 확인하고 있습니다.');
+      try {
+        const {data,error}=await supabase.auth.signInWithPassword({email:ownerEmail.trim(),password});
+        if(error) throw new Error('대표 이메일 또는 비밀번호를 확인해주세요.');
+        if(!await verifyOwnerSession(data.session)) throw new Error('대표 관리자 권한이 없습니다.');
+        setCurrentStaff(null);
+        setIsAdmin(true);
+        setStatus('대표 관리자 통합 로그인이 완료됐습니다.');
+      } catch(error) {
+        setIsAdmin(false);
+        await supabase.auth.signOut({scope:'local'});
+        setStatus(error.message || '대표 로그인 실패');
+      } finally {setPassword('');setOwnerLoginBusy(false);}
+      return;
+    }
+    if (isStaffMode && password === staffPassword) {
+      if(isSupabaseReady) {
+        const {data}=await supabase.auth.getSession();
+        if(data?.session) {
+          const {error}=await supabase.auth.signOut({scope:'local'});
+          if(error){setStatus('대표 세션 종료 실패. 다시 시도해주세요.');return;}
+        }
+      }
   if (isStaffMode && (!form.staff_name.trim() || !form.staff_code.trim())) {
     setStatus('담당자 이름과 담당자 코드를 입력해주세요.');
     return;
@@ -6947,7 +7024,7 @@ updated_by: isStaffMode ? (currentStaff?.name || formForSave.staff_name || '직�
           const { data: authData } = await supabase.auth.getSession();
           const accessToken = authData?.session?.access_token;
           if (!accessToken) {
-            setDuplicateWarning({ duplicate, message: '기존 quick 매물을 발견했습니다. 구미공실 가져오기 메뉴에서 안전한 관리자 로그인 후 다시 저장하세요.', hasUnit });
+            setDuplicateWarning({ duplicate, message: '기존 quick 매물을 발견했습니다. 대표 관리자 통합 로그인을 다시 한 후 저장하세요.', hasUnit });
             setStatus('인증되지 않은 상태에서는 quick 매물을 덮어쓰거나 새 중복 매물을 만들 수 없습니다.');
             return;
           }
@@ -7248,6 +7325,7 @@ if (isStaffMode && currentStaff?.code) {
             <p className="eyebrow">ADMIN</p>
             <h2>매물 관리자</h2>
           </div>
+          {isAdminMode && isAdmin && <button type="button" className="small-btn" onClick={ownerLogout}>대표 로그아웃</button>}
           <button className="icon-btn" onClick={onClose}>×</button>
         </div>
         {mode && (
@@ -7338,11 +7416,12 @@ if (isStaffMode && currentStaff?.code) {
             </button>
             <button type="button" onClick={() => chooseMode('admin')}>
               <strong>대표 관리자</strong>
-              <span>기존 비밀번호로 로그인해 검수대기 매물을 수정, 승인, 보류, 삭제합니다.</span>
+              <span>대표 이메일과 비밀번호 한 번으로 모든 대표 관리 기능을 사용합니다.</span>
             </button>
           </div>
         ) : !isAdmin ? (
              <form className="login-box" onSubmit={login}>
+            {!isStaffMode && <><label>대표 관리자 이메일</label><input type="email" autoComplete="username" value={ownerEmail} onChange={e=>setOwnerEmail(e.target.value)} placeholder="등록된 대표 관리자 이메일" required /></>}
             <label>{isStaffMode ? '직원용 비밀번호' : '대표 관리자 비밀번호'}</label>
 
             {isStaffMode && (
@@ -7372,8 +7451,8 @@ if (isStaffMode && currentStaff?.code) {
               placeholder="비밀번호 입력"
             />
 
-            <button className="primary-btn" type="submit">
-              {isStaffMode ? '직원용 관리자 들어가기' : '대표 관리자 들어가기'}
+            <button className="primary-btn" type="submit" disabled={ownerLoginBusy}>
+              {isStaffMode ? '직원용 관리자 들어가기' : ownerLoginBusy ? '대표 권한 확인 중' : '대표 관리자 통합 로그인'}
             </button>
 
             <p className="status-text">
@@ -8129,10 +8208,17 @@ if (isStaffMode && currentStaff?.code) {
                     placeholder="지상 4층 / 지하 1층"
                   />
                 </div>
+                {adminMultiFamilySale && <div className="two-cols">
+                  <SelectField label="주인세대 여부" value={adminOwnerlessSale ? '없음' : form.owner_unit || '선택'} options={[...new Set(['선택','있음','없음',form.owner_unit].filter(Boolean))]} onChange={(v) => {
+                    const next = v === '선택' ? '' : v;
+                    setLatestForm(prev => ({...prev,owner_unit:next,direction:next==='없음' || isOwnerlessMultiFamilySale(prev) ? '' : prev.direction}));
+                  }} />
+                  {adminOwnerlessSale && <p className="muted">주인세대 없음 · 실제 건물 주출입구 방향을 선택하세요.</p>}
+                </div>}
                 <div className="three-cols">
                   <Field label="방향 (실제 방향과 기준)" value={form.direction ?? ''} onChange={(v) => { updateField('direction', v); setDirectionChoice(String(v).match(/^(남동향|남서향|북동향|북서향|동향|서향|남향|북향)/u)?.[1] || '확인필요'); }} placeholder="예: 남동향 / 거실 기준" />
-                  <SelectField label="실제 방향 선택" value={adminDirection?.[1] || '선택'} options={['선택', ...DIRECTION_OPTIONS.filter(v => v !== '확인필요')]} onChange={(v) => { if (v !== '선택') updateField('direction', [v, adminDirection?.[2]].filter(Boolean).join(' / ')); }} />
-                  <SelectField label="방향 기준 선택" value={adminDirection?.[2] || '선택'} options={[...new Set(['선택', adminDirection?.[2], ...(adminHousing ? ['거실 기준','안방 기준','방 기준','주실 기준'] : ['주된 출입구 기준'])].filter(Boolean))]} onChange={(v) => { if (v !== '선택' && adminDirection) updateField('direction', adminDirection[1] + ' / ' + v); }} />
+                  <SelectField label="실제 방향 선택" value={adminDirection?.[1] || '선택'} options={['선택', ...DIRECTION_OPTIONS.filter(v => v !== '확인필요')]} onChange={(v) => { if (v !== '선택') updateField('direction', [v, adminOwnerlessSale ? '주출입구 기준' : adminDirection?.[2]].filter(Boolean).join(' / ')); }} />
+                  <SelectField label="방향 기준 선택" value={adminDirection?.[2] || '선택'} options={[...new Set(['선택', adminOwnerlessSale ? undefined : adminDirection?.[2], ...(adminOwnerlessSale ? ['주출입구 기준'] : adminHousing ? ['거실 기준','안방 기준','방 기준','주실 기준'] : ['주된 출입구 기준'])].filter(Boolean))]} onChange={(v) => { if (v !== '선택' && adminDirection) updateField('direction', adminDirection[1] + ' / ' + v); }} />
                   <Field label="방/욕실·세대 구성 (기존 내용)" value={form.room_bath} onChange={(v) => updateField('room_bath', v)} placeholder="방 1 / 욕실 1" />
                   <Field label="총 방 수 (개)" inputMode="numeric" value={adminRooms.rooms} onChange={(v) => { if (/^\d*$/u.test(v)) updateField('room_bath', writeAdminRoomCounts(form.room_bath, v, adminRooms.baths)); }} />
                   <Field label={adminHousing ? "총 욕실 수 (개)" : "총 화장실 수 (개)"} inputMode="numeric" value={adminRooms.baths} onChange={(v) => { if (/^\d*$/u.test(v)) updateField('room_bath', writeAdminRoomCounts(form.room_bath, adminRooms.rooms, v)); }} />
@@ -8342,7 +8428,7 @@ if (isStaffMode && currentStaff?.code) {
     </div>
     <div>
       <span>방향</span>
-      <strong>{entryValues.direction ? formatListingDirection(entryValues.direction, entryCategory, form.main_use) : `미입력 / ${listingDirectionBasis(entryCategory, form.main_use)}`}{entryValues.proposedDirection ? ' (실제 확인 필요)' : ''}</strong>
+      <strong>{entryValues.direction ? formatListingDirection(entryValues.direction, entryCategory, form.main_use) : `미입력 / ${adminOwnerlessSale ? '주출입구 기준' : listingDirectionBasis(entryCategory, form.main_use)}`}{adminOwnerlessSale ? ' · 주인세대 없음' : ''}{entryValues.proposedDirection ? ' (실제 확인 필요)' : ''}</strong>
     </div>
 
     <div>
@@ -9174,6 +9260,7 @@ if (isStaffMode && currentStaff?.code) {
 
     const instagramDirection = [
       cleanInstagramText(property.direction),
+      isOwnerlessMultiFamilySale(property) ? '주인세대 없음' : '',
       instagramDirectionBasis
         ? `(${instagramDirectionBasis})`
         : ''
@@ -10865,7 +10952,7 @@ function getBlogMaintenanceBreakdown(normalized) {
 }
 
 function blogDirectionBasisValid(data) {
-  return (data.housing ? /^(?:주실|거실|안방|방|침실)(?:\s*창)?(?:\s*\([^)]*\))?\s*기준$/u : /^(?:주출입구|주된 출입구|주 출입구)\s*기준$/u).test(data.direction_basis);
+  return (isOwnerlessMultiFamilySale(data.raw || {}) ? /^(?:주출입구|주된 출입구|주 출입구)\s*기준$/u : data.housing ? /^(?:주실|거실|안방|방|침실)(?:\s*창)?(?:\s*\([^)]*\))?\s*기준$/u : /^(?:주출입구|주된 출입구|주 출입구)\s*기준$/u).test(data.direction_basis);
 }
 function validateNaverBlogAd({ body, normalized }) {
   const warnings = [];
@@ -11073,7 +11160,7 @@ function buildNaverBlogAd(property) {
   const section = (heading, lines) => [
     heading, '', ...lines.filter(Boolean)
   ];
-  const directionText = [data.direction, data.direction_basis ? `(${data.direction_basis})` : ''].join('');
+  const directionText = [data.direction, data.direction_basis ? `(${data.direction_basis}${isOwnerlessMultiFamilySale(data.raw || {}) ? ' · 주인세대 없음' : ''})` : ''].join('');
   const legalRequired = (label, value) => legalLine(label, value);
   const floorText = [data.floor, data.total_floors].filter(Boolean).join(' / ');
   const basicInfo = [

@@ -171,7 +171,7 @@ export function ViewingRequestsAdmin({ supabase, onCount }) {
   async function call(payload) {
     const { data } = await supabase.auth.getSession();
     const token = data?.session?.access_token;
-    if (!token) throw new Error('구미공실 메뉴에서 Supabase Auth 관리자 로그인이 필요합니다.');
+    if (!token) throw new Error('대표 관리자 통합 로그인 세션이 만료되었습니다. 다시 로그인해주세요.');
     return post(payload, token);
   }
 
