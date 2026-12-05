@@ -98,6 +98,35 @@ function photoClaimUnavailable(property) {
   const notes=[property.title,property.description,property.summary,property.legal_notice,property.photo_captions,property.photo_memo].map(v=>typeof v==='string'?v:JSON.stringify(v||'')).join('\n');
   return getCleanPropertyPhotos(property).length===0 || /(?:예시|샘플|참고용|대표)\s*사진|사진\s*(?:은\s*)?(?:예시|샘플)|실사진\s*(?:없음|미확인)/u.test(notes);
 }
+function recoverRoomLayout(row, recovered, official) {
+  const patch={};
+  if(!isStandardRoomRental(row.category,row.trade_type)) return patch;
+  const known=v=>String(v??'').trim() && !/^(?:확인\s*필요|미확인|미입력|[-–])$/u.test(String(v).trim());
+  const type=String(row.category||'').trim();
+  const roomDefault=/^(?:원룸|미니투룸|미투)/u.test(type)?1:/^투룸/u.test(type)?2:null;
+  // Never infer three-or-more room counts, or overwrite a recorded layout.
+  if(!known(row.room_bath)) {
+    if(known(recovered.room_bath)) patch.room_bath=recovered.room_bath;
+    else if(roomDefault!==null && !known(row.rooms) && !/(?:방|욕실|화장실)\s*\d+|복층/u.test([row.description,row.summary,row.legal_notice].filter(Boolean).join('\n'))) patch.room_bath='방 '+roomDefault+' / 욕실 1';
+  }
+  const current=String(row.floor_info||'').trim();
+  if(!current.split('/').some(v=>/^(?:지하\s*)?\d+\s*층$|^(?:저층|중층|고층)$/u.test(v.trim()))) {
+    const explicit=String(recovered.floor_info||'').split('/').map(v=>v.trim()).find(v=>/^(?:지하\s*)?\d+\s*층$/u.test(v));
+    const legacy=String(row.floor||'').trim().match(/^(지하\s*)?([1-9]\d*)\s*층?$/u);
+    const actualUnit=String(row.real_unit||row.unit_number||'').trim();
+    const unit=actualUnit.match(/^([1-9])([0-9]{2})\s*호?$/u);
+    const total=String(official?.total_floor_info||row.total_floor_info||'').match(/^(?:지상|총)?\s*(\d+)\s*층/u)?.[1] || String(row.floor_count||'').match(/^\s*(\d+)\s*$/u)?.[1] || current.match(/(?:총|지상)\s*(\d+)\s*층/u)?.[1];
+    // Floor from unit numbering is accepted only when consistent with known building height.
+    const guessed=unit && Number(unit[2])>0 && total && Number(unit[1])<=Number(total)?unit[1]+'층':'';
+    const floor=explicit || (legacy?(legacy[1]||'')+legacy[2]+'층':'') || guessed;
+    if(floor && !/^지하/u.test(floor) && total && Number(floor.replace(/\D/g,''))>Number(total)) return patch;
+    if(floor) {
+      const suffix=current.split('/').map(v=>v.trim()).filter(v=>/^(?:총|지상|지하)\s*\d+\s*층$/u.test(v));
+      patch.floor_info=[floor,...suffix.filter(v=>v!==floor)].join(' / ');
+    }
+  }
+  return patch;
+}
 function roomStandardPatch(row) {
   const patch={};
   if (!isStandardRoomRental(row.category,row.trade_type)) return patch;
@@ -5483,7 +5512,7 @@ setStaffProperties(data || []);
   }
   async function repairRecordedRentalFacts(optionsOnly = false) {
     if (!canEditExisting || !isSupabaseReady || rentalRepairBusy) return;
-    if (!window.confirm(optionsOnly ? '비어 있는 원투쓰리룸 옵션·구미 도시 생활권에 사무소 기본 기준을 적용합니다. 기존 선택 및 예외는 유지하고 실사진 없는 매물의 실사진 확인 표시를 제거합니다. 실행하시겠습니까?' : '기존 기록과 공식 건축물대장으로 누락정보를 복구합니다. 빈 기본 옵션도 적용합니다. 기존 입력값·공개 상태는 유지합니다. 실행하시겠습니까?')) return;
+    if (!window.confirm(optionsOnly ? '비어 있는 원투쓰리룸 옵션·구미 도시 생활권에 사무소 기본 기준을 적용합니다. 기존 선택 및 예외는 유지하고 실사진 없는 매물의 실사진 확인 표시를 제거합니다. 실행하시겠습니까?' : '기존 기록과 공식 건축물대장으로 누락정보를 복구합니다. 빈 기본 옵션·방/욕실 정보도 적용합니다. 기존 입력값·공개 상태는 유지합니다. 실행하시겠습니까?')) return;
     rentalRepairStop.current = false;
     setRentalRepairBusy(true);
     setRentalRepairReport(null);
@@ -5536,7 +5565,7 @@ setStaffProperties(data || []);
       };
     }
     function buildPatch(row, recovered, official) {
-      const patch = roomStandardPatch(row);
+      const patch = {...roomStandardPatch(row), ...recoverRoomLayout(row,recovered,official)};
       if(optionsOnly)return patch;
       const copyMissing = (field,value) => { if (missing(row[field]) && known(value)) patch[field]=value; };
       // Only the same listing's explicit records may supply unit-specific facts.
@@ -5558,7 +5587,7 @@ setStaffProperties(data || []);
     const publishProgress = () => setRentalRepairProgress('처리 '+processed+'/'+rentals.length+'건 · 복구 '+repaired+'건 · 대장 조회 성공 '+ledgerSuccess+'개 주소 · 저장 실패 '+failures.length+'건');
     try {
       const pageSize=500;
-      const columns='id,listing_number,title,category,trade_type,address,area,direction,main_use,approval_date,parking,room_bath,floor_info,total_floor_info,floor_count,move_in,maintenance_fee,maintenance_includes,legal_notice,description,summary,deposit,rent,sale_price,land_area,owner_unit,rooms,updated_at,convenience,education,safety,photos,photo_captions,photo_memo,options,staff_memo,private_memo';
+      const columns='id,listing_number,title,category,trade_type,address,area,direction,main_use,approval_date,parking,room_bath,floor_info,total_floor_info,floor_count,move_in,maintenance_fee,maintenance_includes,legal_notice,description,summary,deposit,rent,sale_price,land_area,owner_unit,rooms,updated_at,convenience,education,safety,photos,photo_captions,photo_memo,options,staff_memo,private_memo,floor,real_unit,unit_number';
       for (let offset=0;;offset+=pageSize) {
         const {data,error}=await supabase.from('properties').select(columns).order('id',{ascending:true}).range(offset,offset+pageSize-1);
         if(error) throw error;
@@ -5607,6 +5636,7 @@ setStaffProperties(data || []);
             }
             const gaps=optionsOnly?[]:[...publicLegalDisclosures(actual).missing];
             if(optionsOnly && !toTextList(actual.convenience).length) gaps.push('옵션 예외 또는 실제 확인 필요');
+            if(optionsOnly) for(const label of publicLegalDisclosures(actual).missing.filter(v=>['해당 층','방 수','욕실 수'].includes(v))) gaps.push(label);
             if(optionsOnly && toTextList(actual.safety).includes('실사진 확인 매물') && photoClaimUnavailable(actual)) gaps.push('실사진 표시 수정 필요');
             const existingFloor=String(actual.floor_count||'').trim().match(/^(?:지상\s*)?(\d+)\s*층?$/u)?.[1] ||
               String(actual.floor_info||'').match(/(?:총|지상)\s*(\d+)\s*층/u)?.[1] ||
@@ -8970,8 +9000,8 @@ if (isStaffMode && currentStaff?.code) {
                     <h4>AI 매물 자동점검</h4>
                     <p className="muted">법정 표시사항 누락과 일반 품질(사진·지도·요약)을 구분하여 점검합니다.</p>
                     <button type="button" className="primary-btn" disabled={rentalRepairBusy} onClick={()=>repairRecordedRentalFacts(false)}>{rentalRepairBusy ? '전체 임대 매물 복구 중' : '전체 임대 매물 일괄 복구 (건축물대장 포함)'}</button>
-                    <button type="button" className="small-btn" disabled={rentalRepairBusy} onClick={()=>repairRecordedRentalFacts(true)}>기본 옵션·생활권 일괄 적용</button>
-                    <p className="muted">기본 옵션은 사무소 기준으로 빈 기록에만 적용합니다. 추가 옵션과 실사진·안전시설은 직접 확인합니다.</p>
+                    <button type="button" className="small-btn" disabled={rentalRepairBusy} onClick={()=>repairRecordedRentalFacts(true)}>기본 옵션·생활권·방/욕실·해당 층 일괄 적용</button>
+                    <p className="muted">기본 옵션과 방·욕실 수는 사무소 기준으로 빈 기록에만 적용합니다. 해당 층은 기존 층 기록 또는 총층수와 일치하는 일반 호실 기록으로 복구합니다. 추가 옵션과 실사진·안전시설은 직접 확인합니다.</p>
                     <p className="muted">공식 건축물대장으로 주용도·사용승인일·총층수·주차대수를 보완하고, 호실별 정보는 동일 매물의 기존 기록에서만 복구합니다. 기존 값과 공개 상태는 유지합니다.</p>
                     {rentalRepairBusy && <><p role="status">{rentalRepairProgress}</p><button type="button" className="small-btn" onClick={()=>{rentalRepairStop.current=true;setRentalRepairProgress('현재 주소 처리 후 중단합니다…');}}>중단</button></>}
                     {rentalRepairReport && <div><strong>전체 {rentalRepairReport.total}건 / 처리 {rentalRepairReport.processed}건 / 대장 조회 성공 {rentalRepairReport.ledgerSuccess}개 주소 / 복구 {rentalRepairReport.repaired}건 ({rentalRepairReport.changedFields}항목) / 실제 확인 필요 {rentalRepairReport.unresolved.length}건 / 저장 실패 {rentalRepairReport.failures.length}건</strong>{rentalRepairReport.stopped && <p>일부 매물 미처리: 버튼을 다시 실행하면 누락 항목부터 재점검합니다.</p>}{rentalRepairReport.apiFailures>=5 && <p>건축물대장 연속 조회 실패: 기존 기록 복구만 계속했습니다. API 정상화 후 재실행하세요.</p>}{rentalRepairReport.unresolved.length>0 && <details><summary>실제 확인 필요 매물 전체 보기</summary>{rentalRepairReport.unresolved.map(row=><p key={row.number}>#{row.number} {row.address} — {row.missing.join(', ')}{row.reason ? ' ('+row.reason+')' : ''}</p>)}</details>}{rentalRepairReport.failures.length>0 && <details open><summary>저장 실패 내역</summary>{rentalRepairReport.failures.map((row,i)=><p key={i}>#{row.number} {row.reason}</p>)}</details>}</div>}
