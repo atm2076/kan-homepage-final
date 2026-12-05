@@ -41,6 +41,72 @@ async function requireImportAdmin(req, service) {
   return { user };
 }
 
+
+const LEDGER_COLUMNS = 'id,address,approval_date,main_use,structure,floor_count,basement_floor_count,total_floor_info,parking,building_name,land_area,updated_at';
+const LEDGER_REQUIRED = ['approval_date','main_use','structure','floor_count','total_floor_info','parking'];
+const blank = value => value == null || String(value).trim() === '';
+const cleanAddress = value => String(value || '').replace(/\([^)]*\)/gu,'').trim().replace(/^(?:경상북도|경북)\s*/u,'').replace(/^구미시\s*/u,'').replace(/\s+/gu,'').replace(/－/gu,'-');
+const inGumi = value => /(?:^|\s)구미시(?:\s|$)/u.test(String(value || ''));
+const textValue = value => value == null ? '' : String(value).trim();
+const numberText = value => !blank(value) && Number.isFinite(Number(value)) && Number(value)>=0 ? String(Number(value)) : '';
+async function readJson(url) {
+  const response = await fetch(url, {signal: AbortSignal.timeout(8000)});
+  if (!response.ok) throw new Error('공공데이터 HTTP '+response.status);
+  return response.json();
+}
+function ledgerValues(item) {
+  const result = {};
+  const set = (key,value) => { if (!blank(value)) result[key]=String(value); };
+  const approval = textValue(item.useAprDay);
+  if (/^\d{8}$/u.test(approval)) set('approval_date',approval.slice(0,4)+'-'+approval.slice(4,6)+'-'+approval.slice(6,8));
+  const use = textValue(item.mainPurpsCdNm), detail = textValue(item.etcPurps).replace(/\s+/gu,'');
+  const housing = {'단독주택':['다가구주택','다중주택','공관'],'공동주택':['아파트','연립주택','다세대주택','기숙사'],'업무시설':['오피스텔']};
+  const subtype = housing[use]?.find(v=>v===detail);
+  set('main_use',subtype ? use+'('+subtype+')' : use);
+  set('structure',textValue(item.strctCdNm));
+  set('building_name',textValue(item.bldNm));
+  const ground=numberText(item.grndFlrCnt), below=numberText(item.ugrndFlrCnt);
+  if (Number(ground)>0) {
+    set('floor_count',ground);
+    set('total_floor_info','지상 '+ground+'층'+(Number(below)>0?' / 지하 '+below+'층':''));
+  }
+  set('basement_floor_count',below);
+  const parking=[item.indrMechUtcnt,item.oudrMechUtcnt,item.indrAutoUtcnt,item.oudrAutoUtcnt].map(numberText);
+  if (parking.every(v=>v!=='')) set('parking','총 '+parking.reduce((a,v)=>a+Number(v),0)+'대');
+  const land=numberText(item.platArea);
+  if (Number(land)>0) set('land_area',land+'㎡');
+  return result;
+}
+async function lookupLedger(address) {
+  if (!process.env.JUSO_API_KEY || !process.env.BUILDING_HUB_API_KEY) throw new Error('공공데이터 API 설정 없음');
+  const key=cleanAddress(address);
+  if (!key || !/\d/u.test(key)) throw new Error('번지 주소 확인 필요');
+  const juso=new URL('https://business.juso.go.kr/addrlink/addrLinkApi.do');
+  Object.entries({confmKey:process.env.JUSO_API_KEY,currentPage:'1',countPerPage:'100',keyword:'구미시 '+String(address).replace(/^(?:경상북도|경북)\s*/u,'').replace(/^구미시\s*/u,''),resultType:'json'}).forEach(([k,v])=>juso.searchParams.set(k,v));
+  const jd=await readJson(juso);
+  if (jd.results?.common?.errorCode!=='0') throw new Error('주소 API 조회 실패');
+  const matches=(jd.results?.juso || []).filter(a=>[a.roadAddr,a.jibunAddr].some(v=>inGumi(v)&&cleanAddress(v)===key));
+  const unique=new Map(matches.map(a=>[[a.admCd,a.lnbrMnnm,a.lnbrSlno,a.mtYn].join('|'),a]));
+  if(unique.size!==1) throw new Error('주소 일치 결과 없음 또는 여러 필지');
+  const a=[...unique.values()][0];
+  if (!/^47190\d{5}$/u.test(String(a.admCd)) || !/^\d+$/u.test(String(a.lnbrMnnm))) throw new Error('법정동 코드 확인 필요');
+  const url=new URL('https://apis.data.go.kr/1613000/BldRgstHubService/getBrTitleInfo');
+  Object.entries({serviceKey:process.env.BUILDING_HUB_API_KEY,sigunguCd:a.admCd.slice(0,5),bjdongCd:a.admCd.slice(5,10),platGbCd:String(a.mtYn)==='1'?'1':'0',bun:String(a.lnbrMnnm).padStart(4,'0'),ji:String(a.lnbrSlno||'0').padStart(4,'0'),pageNo:'1',numOfRows:'100',_type:'json'}).forEach(([k,v])=>url.searchParams.set(k,v));
+  const data=await readJson(url), body=data.response?.body;
+  const raw=body?.items?.item, items=Array.isArray(raw)?raw:raw?[raw]:[];
+  if (!['00','0'].includes(String(data.response?.header?.resultCode)) || Number(body?.totalCount)!==1 || items.length!==1) throw new Error('건축물대장 없음 또는 여러 동: 수동 확인');
+  const item=items[0];
+  if (! [item.platPlc,item.newPlatPlc].some(v=>inGumi(v)&&[key,cleanAddress(a.roadAddr),cleanAddress(a.jibunAddr)].includes(cleanAddress(v)))) throw new Error('건축물대장 주소 불일치');
+  return ledgerValues(item);
+}
+async function onlyGumiSources(service,rows) {
+  if(!rows.length) return [];
+  const {data,error}=await service.from('property_sources').select('property_id').eq('source_type','gumi_vacancy').in('property_id',rows.map(p=>p.id));
+  if(error) throw error;
+  const ids=new Set((data||[]).map(v=>String(v.property_id)));
+  return rows.filter(p=>ids.has(String(p.id)));
+}
+
 export default async function handler(req, res) {
   if (req.method !== 'POST') return send(res, 405, { ok: false, error: 'POST만 허용됩니다.' });
   const contentLength = Number(req.headers['content-length'] || 0);
@@ -138,6 +204,39 @@ export default async function handler(req, res) {
       });
       if (error) throw error;
       return send(res, 200, { ok: true, result: data });
+    }
+
+
+    if (action === 'ledger_candidates') {
+      let query=service.from('properties').select(LEDGER_COLUMNS).eq('listing_type','quick').eq('availability_status','active').order('id',{ascending:true}).limit(200);
+      if(body.cursor) query=query.gt('id',String(body.cursor));
+      const {data,error}=await query;
+      if(error) throw error;
+      const rows=data||[], sourceRows=await onlyGumiSources(service,rows);
+      return send(res,200,{ok:true,addresses:[...new Set(sourceRows.filter(p=>LEDGER_REQUIRED.some(k=>blank(p[k]))).map(p=>p.address).filter(Boolean))],nextCursor:rows.length===200?rows[199].id:null});
+    }
+
+    if (action === 'ledger_fill_address') {
+      const address=String(body.address||'').trim();
+      if(!address || address.length>200) return send(res,400,{ok:false,error:'주소 확인 필요'});
+      const {data,error}=await service.from('properties').select(LEDGER_COLUMNS).eq('address',address).eq('listing_type','quick').eq('availability_status','active').limit(200);
+      if(error) throw error;
+      const rows=await onlyGumiSources(service,data||[]);
+      if(!rows.length) return send(res,200,{ok:true,updated:0,skipped:0});
+      let facts;
+      try {facts=await lookupLedger(address);} catch(error) {return send(res,200,{ok:true,updated:0,skipped:rows.length,reason:error.name==='TimeoutError'?'공공데이터 응답 시간 초과':String(error.message).startsWith('공공데이터')||/주소|대장|법정동|설정/.test(error.message)?error.message:'공공데이터 조회 실패'});}
+      let updated=0,skipped=0,errors=0;
+      for(const p of rows) {
+        const patch=Object.fromEntries(Object.entries(facts).filter(([k,v])=>blank(p[k])&&!blank(v)));
+        if(!Object.keys(patch).length){skipped++;continue;}
+        let update=service.from('properties').update({...patch,updated_at:new Date().toISOString()}).eq('id',p.id).eq('address',address).eq('listing_type','quick').eq('availability_status','active');
+        // Compare the original value of every field being filled to avoid overwriting a simultaneous manual edit.
+        for(const k of Object.keys(patch)) update=p[k]==null?update.is(k,null):update.eq(k,p[k]);
+        const {data:saved,error:saveError}=await update.select('id');
+        if(saveError){errors++;continue;}
+        if(saved?.length) updated++; else skipped++;
+      }
+      return send(res,200,{ok:true,updated,skipped,errors,fields:Object.keys(facts)});
     }
 
     if (action === 'list_quick_review') {
