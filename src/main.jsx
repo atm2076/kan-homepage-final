@@ -4,7 +4,7 @@ import { supabase, isSupabaseReady } from './supabaseClient';
 import GumiVacancyImport from './GumiVacancyImport';
 import AIConsultation, { AIConsultationCallout, ViewingRequestsAdmin, openAiConsultation } from './AIConsultation';
 import './styles.css';
-import { publicLegalDisclosures, recoverRentalFacts, normalizeRecordedDirection, normalizeRecordedArea, normalizeMaintenanceText } from './publicLegalDisclosures.js';
+import { publicLegalDisclosures, recoverRentalFacts, normalizeRecordedDirection, normalizeRecordedArea, normalizeMaintenanceText, splitBuildingUse, formatBuildingUse } from './publicLegalDisclosures.js';
 
 // 직원 등록 화면은 변경 전 한 화면 간단등록 양식으로 고정합니다.
 // 10단계 위저드는 기록으로 남겨두되 직원에게 표시하지 않습니다.
@@ -5550,7 +5550,7 @@ setStaffProperties(data || []);
         return /㎡|평|m2|m²/i.test(text) ? text : `${text}㎡`;
       };
       const approvalDate = formatLedgerDate(ledgerText('사용승인일', 'useAprDay', 'approval_date'));
-      const mainUse = ledgerText('주용도', 'mainPurpsCdNm', 'main_use');
+      const mainUse = formatBuildingUse(ledgerText('주용도', 'mainPurpsCdNm', 'main_use'));
       const structure = ledgerText('구조', 'strctCdNm', 'structure');
       const groundFloors = ledgerText('지상층수', 'grndFlrCnt', 'floor_count');
       const basementFloors = ledgerText('지하층수', 'ugrndFlrCnt', 'basement_floor_count');
@@ -7911,7 +7911,7 @@ if (isStaffMode && currentStaff?.code) {
       placeholder="예: 정화조비, 건물청소비"
     />
 
-    {(isAdminMode || isStaffMode) && <div className="two-cols"><Field label="전용면적(㎡, 실제 확인값)" value={form.area ?? ''} onChange={(v) => updateField("area", v)} placeholder={entryValues.proposedArea || "실제 면적"} /><Field label="건축물대장상 용도" value={form.main_use} onChange={(v) => updateField("main_use", v)} placeholder="예: 다가구주택" /></div>}
+    {(isAdminMode || isStaffMode) && <div className="two-cols"><Field label="전용면적(㎡, 실제 확인값)" value={form.area ?? ''} onChange={(v) => updateField("area", v)} placeholder={entryValues.proposedArea || "실제 면적"} /><BuildingUseFields value={form.main_use} onChange={(v) => updateField("main_use", v)} isLand={/^(토지|임야|농지|전답|대지)(?:\s|매매|임대|$)/u.test(entryCategory)} /></div>}
     <Field label="관리비 세부내역 (확인 후 입력)" value={form.maintenance_includes || ""} onChange={(v) => updateField("maintenance_includes", v)} placeholder="임대인 세부내역 미제공 또는 항목별 실제 금액" />
     {isStaffMode && <div className="two-cols">
       <Field label="제목" value={form.title} onChange={(v) => updateField('title', v)} placeholder="매물 제목" />
@@ -8379,7 +8379,7 @@ if (isStaffMode && currentStaff?.code) {
                 <div className="three-cols">
                   <Field label="사용승인일" value={form.approval_date} onChange={(v) => updateField('approval_date', v)} placeholder="2007년 10월 25일" />
                   <Field label="구조" value={form.structure} onChange={(v) => updateField('structure', v)} placeholder="철근콘크리트구조" />
-                  <Field label={adminIsLand ? "토지대장상 지목" : "건축물대장상 용도"} value={form.main_use} onChange={(v) => updateField('main_use', v)} placeholder={adminIsLand ? "예: 대, 전, 답, 임야" : "예: 단독주택, 공동주택, 근린생활시설"} />
+                  <BuildingUseFields value={form.main_use} onChange={(v) => updateField('main_use', v)} isLand={adminIsLand} />
                 </div>
                 <div className="two-cols">
                   <Field label="지상층수" value={form.floor_count} onChange={(v) => updateField('floor_count', v)} placeholder="4" />
@@ -10713,7 +10713,7 @@ function normalizeBlogProperty(property = {}) {
     roomBath.match(/방\s*(\d+(?:\.\d+)?).*욕실\s*(\d+(?:\.\d+)?)/u);
   const rooms = clean(property.rooms ?? property.room) || (roomBathNumbers?.[1] || '');
   const bathrooms = clean(property.bathrooms ?? property.bathroom ?? property.toilets ?? property.toilet_count) || (roomBathNumbers?.[2] || roomBath.match(/(?:욕실|화장실)\s*:?\s*(\d+)\s*개?/u)?.[1] || '');
-  const legalUse = clean(property.main_use);
+  const legalUse = formatBuildingUse(clean(property.main_use));
   const housing = !(/근린생활시설|판매시설|공장|창고시설|업무시설|상가|사무소|숙박시설/u.test(legalUse) && !/오피스텔|주택|기숙사|고시원/u.test(legalUse));
   const isJeonse = tradeType === '전세';
   const areaSource = clean(property.area || property.exclusive_area || (isSale ? property.building_area || property.total_area : ''));
@@ -13905,6 +13905,18 @@ function Field({ label, value, onChange, placeholder = '', inputMode }) {
   );
 }
 
+function BuildingUseFields({value, onChange, isLand = false}) {
+  if (isLand) return <Field label="토지대장상 지목" value={value} onChange={onChange} placeholder="예: 대, 전, 답, 임야" />;
+  const {main, detail} = splitBuildingUse(value);
+  const options = main === '단독주택' ? ['단독주택','다중주택','다가구주택','공관'] :
+    main === '공동주택' ? ['아파트','연립주택','다세대주택','기숙사'] :
+    main === '업무시설' ? ['오피스텔'] : [];
+  return <>
+    <Field label="건축물대장상 주용도" value={main} onChange={(v) => onChange(v === main ? value : v)} placeholder="예: 단독주택, 공동주택, 업무시설" />
+    {options.length > 0 && <SelectField label="건축물대장상 세부 용도" value={detail || '선택 안 함 (미확인)'} options={[...new Set(['선택 안 함 (미확인)', ...options, detail].filter(Boolean))]} onChange={v => onChange(v === '선택 안 함 (미확인)' ? main : main + '(' + v + ')')} />}
+    {options.length > 0 && <p className="muted">건축물대장에서 확인된 세부 용도만 선택하세요. 광고 표시: {formatBuildingUse(value) || '미입력'}</p>}
+  </>;
+}
 function SelectField({ label, value, onChange, options = [] }) {
   return (
     <label className="field">
