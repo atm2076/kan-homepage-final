@@ -5,6 +5,18 @@ const known = value => {
   return t && !/확인\s*필요|계약\s*전\s*확인|미확인|미입력|확인중|미정|^[-–]$/u.test(t) ? t : '';
 };
 const first = (...values) => values.map(known).find(Boolean) || '';
+const useParents = {'다가구주택':'단독주택','다중주택':'단독주택','공관':'단독주택','아파트':'공동주택','연립주택':'공동주택','다세대주택':'공동주택','기숙사':'공동주택','오피스텔':'업무시설'};
+export function splitBuildingUse(value) {
+  const raw = clean(value);
+  const match = raw.match(/^(단독주택|공동주택|업무시설)\s*\(([^()]+)\)$/u);
+  if (match) return {main:match[1],detail:match[2].trim()};
+  if (Object.prototype.hasOwnProperty.call(useParents,raw)) return {main:useParents[raw],detail:raw};
+  return {main:raw,detail:''};
+}
+export function formatBuildingUse(value) {
+  const {main,detail} = splitBuildingUse(value);
+  return detail ? main+'('+detail+')' : main;
+}
 const area = value => {
   const t = known(value);
   const match = t.match(/^(약\s*)?(\d[\d,]*(?:\.\d+)?)\s*(?:㎡|m²|m2|제곱미터)?$/iu);
@@ -115,7 +127,7 @@ export function publicLegalDisclosures(p = {}) {
   const nonHousing = /근린생활시설|판매시설|공장|창고시설|업무시설|상가|사무소|숙박시설/u.test(use) && !/오피스텔|주택|기숙사|고시원/u.test(use);
   const note = clean(p.legal_notice);
   const landKind = first(p.land_category,p.land_type,p.jimok,landKinds.test(use) ? use : '',note.match(/(?:^|\n)\s*지목\s*[:：]\s*([^\n,]+)/u)?.[1]);
-  let kind = isLand ? (landKinds.test(landKind) ? landKind : '') : use;
+  let kind = isLand ? (landKinds.test(landKind) ? landKind : '') : formatBuildingUse(use);
   if (!isLand && kind) for (const flag of ['위반건축물','미등기건물']) {
     if (note.split(/[\n,]/u).some(v => [flag,flag+': 해당',flag+': 있음',flag+': 예'].includes(v.trim())) && !kind.includes(flag)) kind += ' / ' + flag;
   }
