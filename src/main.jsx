@@ -5460,6 +5460,7 @@ setStaffProperties(data || []);
       .replace(/번지\s*$/u, '').replace(/\s+/gu, '');
     const pause = ms => new Promise(resolve => setTimeout(resolve,ms));
     const officialFields = ['main_use','approval_date','total_floor_info','parking'];
+    const isLandListing = row => /^(?:토지|임야|농지|전답|대지)(?:\s|매매|임대|$)/u.test(String(row.category||''));
     const getJson = async (url) => {
       const response = await fetch(url,{cache:'no-store',signal:AbortSignal.timeout(20000)});
       const data = await response.json();
@@ -5505,7 +5506,7 @@ setStaffProperties(data || []);
       copyMissing('direction',dir);
       for (const field of ['maintenance_fee','maintenance_includes','main_use','approval_date','move_in','parking','room_bath','floor_info','total_floor_info']) copyMissing(field,recovered[field]);
       // Do not overwrite existing information or use whole-building area for a room.
-      for (const field of officialFields) if (!known(patch[field])) copyMissing(field,official?.[field]);
+      if(!isLandListing(row)) for (const field of officialFields) if (!known(patch[field])) copyMissing(field,official?.[field]);
       const existingFloor = String(row.floor_count||'').trim().match(/^(?:지상\s*)?(\d+)\s*층?$/u)?.[1] ||
         String(row.floor_info||'').match(/(?:총|지상)\s*(\d+)\s*층/u)?.[1];
       const newFloor = String(patch.total_floor_info||'').match(/^(?:총|지상)?\s*(\d+)\s*층/u)?.[1];
@@ -5537,7 +5538,7 @@ setStaffProperties(data || []);
         while(!rentalRepairStop.current && groupIndex<groups.length) {
           const group=groups[groupIndex++];
           const recovered=group.map(recoverRentalFacts);
-          const needsLedger=recovered.some(row=>officialFields.some(field=>missing(row[field])) && !/^(?:토지|임야|농지|전답|대지)(?:\s|$)/u.test(String(row.category||'')));
+          const needsLedger=recovered.some(row=>officialFields.some(field=>missing(row[field])) && !isLandListing(row));
           let official=null, reason='';
           if(needsLedger) {
             if(apiFailures>=5) { reason='연속 API 장애: 재실행하여 건축물대장 조회 필요'; }
@@ -5569,7 +5570,7 @@ setStaffProperties(data || []);
               String(actual.floor_info||'').match(/(?:총|지상)\s*(\d+)\s*층/u)?.[1] ||
               String(actual.total_floor_info||'').match(/^(?:총|지상)?\s*(\d+)\s*층/u)?.[1];
             const ledgerFloor=String(official?.total_floor_info||'').match(/^지상\s*(\d+)\s*층/u)?.[1];
-            if(existingFloor && ledgerFloor && Number(existingFloor)!==Number(ledgerFloor)) gaps.push('기존 총층수와 건축물대장 불일치');
+            if(!isLandListing(row) && existingFloor && ledgerFloor && Number(existingFloor)!==Number(ledgerFloor)) gaps.push('기존 총층수와 건축물대장 불일치');
             if(gaps.length)unresolved.push({number:row.listing_number||row.id,address:row.address,missing:gaps,reason});
             processed++;
             if(processed%10===0)publishProgress();
