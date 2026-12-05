@@ -8150,183 +8150,6 @@ if (isStaffMode && currentStaff?.code) {
               </section>
 )}
               {isAdminMode && (
-              <section className="admin-section-block quick-check-box">
-  <h4>입력자료 한눈에 확인</h4>
-  <p className="muted">
-    저장하기 전에 제목, 가격, 주소, 면적, 방향, 방/욕실, 사진 수를 한 번에 확인하세요.
-  </p>
-<div className={quickReady ? 'quick-status ok' : 'quick-status warn'}>
-  {quickReady
-    ? '기본 확인 완료: 저장 전 상세 내용만 한 번 더 확인하세요.'
-    : `필수 확인 필요: ${quickMissingItems.join(', ')}`}
-</div>
-  <div className="quick-check-grid">
-    <div>
-      <span>제목</span>
-      <strong>{form.title || '제목 미입력'}</strong>
-    </div>
-
-    <div>
-      <span>매물종류</span>
-      <strong>{isStaffMode ? quickRoomType : (form.category || '미입력')}</strong>
-    </div>
-
-    <div>
-      <span>거래형태</span>
-      <strong>{isStaffMode ? quickTradeType : (form.trade_type || '미입력')}</strong>
-    </div>
-
-    <div>
-      <span>주소</span>
-      <strong>{form.address || '주소 미입력'}</strong>
-    </div>
-
-    <div>
-      <span>층/호</span>
-      <strong>{isStaffMode ? [quickShowUnit && quickUnit ? quickUnit : '', quickFloor ? `${quickFloor}층` : '', quickTotalFloor ? `총 ${quickTotalFloor}층` : ''].filter(Boolean).join(' / ') || '미입력' : (form.floor_info || '미입력')}</strong>
-    </div>
-
-    <div>
-      <span>보증금 / 월세</span>
-      <strong>{form.deposit || '-'} / {form.rent || '-'}</strong>
-    </div>
-
-    <div>
-      <span>관리비</span>
-      <strong>{isStaffMode ? maintenanceType : (form.maintenance_fee || '미입력')}</strong>
-    </div>
-
-    <div>
-      <span>방/욕실</span>
-      <strong>{form.room_bath || '미입력'}</strong>
-    </div>
-
-    <div>
-      <span>입주가능일</span>
-      <strong>{form.move_in || '미입력'}</strong>
-    </div>
-
-    <div>
-      <span>{adminIsLand ? '토지면적' : adminWholeBuilding ? '건물 면적' : '전용면적'}</span>
-      <strong>{entryValues.area || '미입력'}{entryValues.proposedArea ? ' (실제 확인 필요)' : ''}</strong>
-    </div>
-    <div>
-      <span>방향</span>
-      <strong>{entryValues.direction ? formatListingDirection(entryValues.direction, entryCategory, form.main_use) : `미입력 / ${listingDirectionBasis(entryCategory, form.main_use)}`}{entryValues.proposedDirection ? ' (실제 확인 필요)' : ''}</strong>
-    </div>
-
-    <div>
-      <span>주차</span>
-      <strong>{form.parking || '확인 필요'}</strong>
-    </div>
-    {(entryValues.proposedArea || entryValues.proposedDirection) && <div><span>면적·방향 기본값 확인</span><button type="button" className="small-btn" onClick={confirmEntryFacts}>실제와 일치 확인</button></div>}
-
- <div>
-  <span>사진</span>
-  <strong>{photoUrls.length}장</strong>
-</div>
-</div>
-
-<div style={{ marginTop: '14px' }}>
-  <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
-    <button
-      type="button"
-      onClick={handleDaangnExcelDownload}
-      style={{ backgroundColor: '#FF7E36', color: 'white', padding: '8px 14px', borderRadius: '4px', border: 'none', cursor: 'pointer', fontWeight: 'bold' }}
-    >
-      당근에 바로 등록하기
-    </button>
-
-    <button
-      type="button"
-      onClick={() => setPublishTab(publishTab === 'blog' ? '' : 'blog')}
-      style={{ backgroundColor: '#173f73', color: 'white', padding: '8px 14px', borderRadius: '4px', border: 'none', cursor: 'pointer', fontWeight: 'bold' }}
-    >
-      블로그
-    </button>
-
-    <button
-      type="button"
-      onClick={() => setPublishTab(publishTab === 'instagram' ? '' : 'instagram')}
-      style={{ backgroundColor: '#222', color: 'white', padding: '8px 14px', borderRadius: '4px', border: 'none', cursor: 'pointer', fontWeight: 'bold' }}
-    >
-      인스타
-    </button>
-
-    <button
-      type="button"
-      onClick={() => setPublishTab(publishTab === 'all' ? '' : 'all')}
-      style={{ backgroundColor: '#0f766e', color: 'white', padding: '8px 14px', borderRadius: '4px', border: 'none', cursor: 'pointer', fontWeight: 'bold' }}
-    >
-      전체
-    </button>
-  </div>
-
-  {publishTab && (
-    <div style={{ marginTop: '14px', padding: '14px', border: '1px solid #d8dee9', borderRadius: '10px', backgroundColor: '#f8fafc' }}>
-      {publishTab === 'all' && (
-        <div style={{ marginBottom: '14px', textAlign: 'right' }}>
-          <button
-            type="button"
-            onClick={handleDaangnExcelDownload}
-            style={{ backgroundColor: '#FF7E36', color: 'white', padding: '8px 14px', borderRadius: '4px', border: 'none', cursor: 'pointer', fontWeight: 'bold' }}
-          >
-            당근에 바로 등록하기
-          </button>
-        </div>
-      )}
-
-      {(publishTab === 'blog' || publishTab === 'all') && (
-        <section style={{ marginBottom: '16px' }}>
-          <h4>블로그 발행자료</h4>
-
-          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '8px' }}>
-            <button type="button" onClick={() => handleBlogPublishCopy('블로그 제목', blogPublishData.title)}>제목 복사</button>
-            <button type="button" onClick={() => handleBlogPublishCopy('블로그 본문', blogPublishData.body)}>본문 복사</button>
-            <button type="button" onClick={() => handleBlogPublishCopy('블로그 태그', blogPublishData.tags)}>태그 복사</button>
-          </div>
-
-          <label style={{ display: 'block', fontWeight: 'bold', marginTop: '8px' }}>제목</label>
-          <textarea readOnly value={blogPublishData.title} rows={2} style={{ width: '100%', padding: '8px' }} />
-
-          <label style={{ display: 'block', fontWeight: 'bold', marginTop: '8px' }}>본문</label>
-          <textarea readOnly value={blogPublishData.body} rows={12} style={{ width: '100%', padding: '8px' }} />
-
-          <label style={{ display: 'block', fontWeight: 'bold', marginTop: '8px' }}>태그</label>
-          <textarea readOnly value={blogPublishData.tags} rows={3} style={{ width: '100%', padding: '8px' }} />
-          {blogPublishData.warnings?.length > 0 && (
-            <p className="status-text">블로그 검증 경고: {blogPublishData.warnings.join(' / ')}</p>
-          )}
-        </section>
-      )}
-
-      {(publishTab === 'instagram' || publishTab === 'all') && (
-        <section>
-          <h4>인스타 발행자료</h4>
-
-          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '8px' }}>
-            <button type="button" onClick={() => handleBlogPublishCopy('인스타 문구', instagramPublishData.body)}>문구 복사</button>
-            <button type="button" onClick={() => handleCopy('인스타 태그', instagramPublishData.tags)}>태그 복사</button>
-            <button type="button" onClick={() => handleCopy('사진 URL', instagramPublishData.photos)}>사진 URL 복사</button>
-          </div>
-
-          <label style={{ display: 'block', fontWeight: 'bold', marginTop: '8px' }}>문구</label>
-          <textarea readOnly value={instagramPublishData.body} rows={8} style={{ width: '100%', padding: '8px' }} />
-
-          <label style={{ display: 'block', fontWeight: 'bold', marginTop: '8px' }}>태그</label>
-          <textarea readOnly value={instagramPublishData.tags} rows={3} style={{ width: '100%', padding: '8px' }} />
-
-          <label style={{ display: 'block', fontWeight: 'bold', marginTop: '8px' }}>사진 URL</label>
-          <textarea readOnly value={instagramPublishData.photos} rows={5} style={{ width: '100%', padding: '8px' }} />
-        </section>
-      )}
-    </div>
-  )}
-</div>
-
-</section>
-              )}
-              {isAdminMode && (
               <section className="admin-section-block">
                 <h4>2. 사진등록</h4>
               <PhotoUploader
@@ -8512,6 +8335,183 @@ if (isStaffMode && currentStaff?.code) {
     </div>
   </section>
 )}
+              {isAdminMode && (
+              <section className="admin-section-block quick-check-box">
+  <h4>입력자료 한눈에 확인</h4>
+  <p className="muted">
+    저장하기 전에 제목, 가격, 주소, 면적, 방향, 방/욕실, 사진 수를 한 번에 확인하세요.
+  </p>
+<div className={quickReady ? 'quick-status ok' : 'quick-status warn'}>
+  {quickReady
+    ? '기본 확인 완료: 저장 전 상세 내용만 한 번 더 확인하세요.'
+    : `필수 확인 필요: ${quickMissingItems.join(', ')}`}
+</div>
+  <div className="quick-check-grid">
+    <div>
+      <span>제목</span>
+      <strong>{form.title || '제목 미입력'}</strong>
+    </div>
+
+    <div>
+      <span>매물종류</span>
+      <strong>{isStaffMode ? quickRoomType : (form.category || '미입력')}</strong>
+    </div>
+
+    <div>
+      <span>거래형태</span>
+      <strong>{isStaffMode ? quickTradeType : (form.trade_type || '미입력')}</strong>
+    </div>
+
+    <div>
+      <span>주소</span>
+      <strong>{form.address || '주소 미입력'}</strong>
+    </div>
+
+    <div>
+      <span>층/호</span>
+      <strong>{isStaffMode ? [quickShowUnit && quickUnit ? quickUnit : '', quickFloor ? `${quickFloor}층` : '', quickTotalFloor ? `총 ${quickTotalFloor}층` : ''].filter(Boolean).join(' / ') || '미입력' : (form.floor_info || '미입력')}</strong>
+    </div>
+
+    <div>
+      <span>보증금 / 월세</span>
+      <strong>{form.deposit || '-'} / {form.rent || '-'}</strong>
+    </div>
+
+    <div>
+      <span>관리비</span>
+      <strong>{isStaffMode ? maintenanceType : (form.maintenance_fee || '미입력')}</strong>
+    </div>
+
+    <div>
+      <span>방/욕실</span>
+      <strong>{form.room_bath || '미입력'}</strong>
+    </div>
+
+    <div>
+      <span>입주가능일</span>
+      <strong>{form.move_in || '미입력'}</strong>
+    </div>
+
+    <div>
+      <span>{adminIsLand ? '토지면적' : adminWholeBuilding ? '건물 면적' : '전용면적'}</span>
+      <strong>{entryValues.area || '미입력'}{entryValues.proposedArea ? ' (실제 확인 필요)' : ''}</strong>
+    </div>
+    <div>
+      <span>방향</span>
+      <strong>{entryValues.direction ? formatListingDirection(entryValues.direction, entryCategory, form.main_use) : `미입력 / ${listingDirectionBasis(entryCategory, form.main_use)}`}{entryValues.proposedDirection ? ' (실제 확인 필요)' : ''}</strong>
+    </div>
+
+    <div>
+      <span>주차</span>
+      <strong>{form.parking || '확인 필요'}</strong>
+    </div>
+    {(entryValues.proposedArea || entryValues.proposedDirection) && <div><span>면적·방향 기본값 확인</span><button type="button" className="small-btn" onClick={confirmEntryFacts}>실제와 일치 확인</button></div>}
+
+ <div>
+  <span>사진</span>
+  <strong>{photoUrls.length}장</strong>
+</div>
+</div>
+
+<div style={{ marginTop: '14px' }}>
+  <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+    <button
+      type="button"
+      onClick={handleDaangnExcelDownload}
+      style={{ backgroundColor: '#FF7E36', color: 'white', padding: '8px 14px', borderRadius: '4px', border: 'none', cursor: 'pointer', fontWeight: 'bold' }}
+    >
+      당근에 바로 등록하기
+    </button>
+
+    <button
+      type="button"
+      onClick={() => setPublishTab(publishTab === 'blog' ? '' : 'blog')}
+      style={{ backgroundColor: '#173f73', color: 'white', padding: '8px 14px', borderRadius: '4px', border: 'none', cursor: 'pointer', fontWeight: 'bold' }}
+    >
+      블로그
+    </button>
+
+    <button
+      type="button"
+      onClick={() => setPublishTab(publishTab === 'instagram' ? '' : 'instagram')}
+      style={{ backgroundColor: '#222', color: 'white', padding: '8px 14px', borderRadius: '4px', border: 'none', cursor: 'pointer', fontWeight: 'bold' }}
+    >
+      인스타
+    </button>
+
+    <button
+      type="button"
+      onClick={() => setPublishTab(publishTab === 'all' ? '' : 'all')}
+      style={{ backgroundColor: '#0f766e', color: 'white', padding: '8px 14px', borderRadius: '4px', border: 'none', cursor: 'pointer', fontWeight: 'bold' }}
+    >
+      전체
+    </button>
+  </div>
+
+  {publishTab && (
+    <div style={{ marginTop: '14px', padding: '14px', border: '1px solid #d8dee9', borderRadius: '10px', backgroundColor: '#f8fafc' }}>
+      {publishTab === 'all' && (
+        <div style={{ marginBottom: '14px', textAlign: 'right' }}>
+          <button
+            type="button"
+            onClick={handleDaangnExcelDownload}
+            style={{ backgroundColor: '#FF7E36', color: 'white', padding: '8px 14px', borderRadius: '4px', border: 'none', cursor: 'pointer', fontWeight: 'bold' }}
+          >
+            당근에 바로 등록하기
+          </button>
+        </div>
+      )}
+
+      {(publishTab === 'blog' || publishTab === 'all') && (
+        <section style={{ marginBottom: '16px' }}>
+          <h4>블로그 발행자료</h4>
+
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '8px' }}>
+            <button type="button" onClick={() => handleBlogPublishCopy('블로그 제목', blogPublishData.title)}>제목 복사</button>
+            <button type="button" onClick={() => handleBlogPublishCopy('블로그 본문', blogPublishData.body)}>본문 복사</button>
+            <button type="button" onClick={() => handleBlogPublishCopy('블로그 태그', blogPublishData.tags)}>태그 복사</button>
+          </div>
+
+          <label style={{ display: 'block', fontWeight: 'bold', marginTop: '8px' }}>제목</label>
+          <textarea readOnly value={blogPublishData.title} rows={2} style={{ width: '100%', padding: '8px' }} />
+
+          <label style={{ display: 'block', fontWeight: 'bold', marginTop: '8px' }}>본문</label>
+          <textarea readOnly value={blogPublishData.body} rows={12} style={{ width: '100%', padding: '8px' }} />
+
+          <label style={{ display: 'block', fontWeight: 'bold', marginTop: '8px' }}>태그</label>
+          <textarea readOnly value={blogPublishData.tags} rows={3} style={{ width: '100%', padding: '8px' }} />
+          {blogPublishData.warnings?.length > 0 && (
+            <p className="status-text">블로그 검증 경고: {blogPublishData.warnings.join(' / ')}</p>
+          )}
+        </section>
+      )}
+
+      {(publishTab === 'instagram' || publishTab === 'all') && (
+        <section>
+          <h4>인스타 발행자료</h4>
+
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '8px' }}>
+            <button type="button" onClick={() => handleBlogPublishCopy('인스타 문구', instagramPublishData.body)}>문구 복사</button>
+            <button type="button" onClick={() => handleCopy('인스타 태그', instagramPublishData.tags)}>태그 복사</button>
+            <button type="button" onClick={() => handleCopy('사진 URL', instagramPublishData.photos)}>사진 URL 복사</button>
+          </div>
+
+          <label style={{ display: 'block', fontWeight: 'bold', marginTop: '8px' }}>문구</label>
+          <textarea readOnly value={instagramPublishData.body} rows={8} style={{ width: '100%', padding: '8px' }} />
+
+          <label style={{ display: 'block', fontWeight: 'bold', marginTop: '8px' }}>태그</label>
+          <textarea readOnly value={instagramPublishData.tags} rows={3} style={{ width: '100%', padding: '8px' }} />
+
+          <label style={{ display: 'block', fontWeight: 'bold', marginTop: '8px' }}>사진 URL</label>
+          <textarea readOnly value={instagramPublishData.photos} rows={5} style={{ width: '100%', padding: '8px' }} />
+        </section>
+      )}
+    </div>
+  )}
+</div>
+
+</section>
+              )}
 {isAdminMode && (
 <div className="featured-badge-line">
   <label className="check-line">
