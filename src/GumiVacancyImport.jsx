@@ -19,6 +19,8 @@ export default function GumiVacancyImport({ supabase, onReload }) {
   const [quickReview, setQuickReview] = useState([]);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const [autoLedger, setAutoLedger] = useState(true);
+  const [ledgerReport, setLedgerReport] = useState(null);
 
   useEffect(() => {
     let mounted = true;
@@ -127,6 +129,45 @@ export default function GumiVacancyImport({ supabase, onReload }) {
     });
   }
 
+  async function fillLedgers() {
+    const addresses=new Set();
+    let cursor=null;
+    do {
+      const page=await callApi({action:'ledger_candidates',cursor});
+      for(const address of page.addresses||[]) addresses.add(address);
+      if(page.nextCursor && page.nextCursor===cursor) throw new Error('목록 페이지 이동 오류');
+      cursor=page.nextCursor;
+      setMessage('건축물대장 보완 대상 주소 '+addresses.size+'개 확인 중');
+    } while(cursor);
+    const list=[...addresses];
+    let updated=0,skipped=0,errors=0,done=0;
+    const failures=[];
+    setLedgerReport({total:list.length,done,updated,skipped,errors,failures:[]});
+    for(const address of list) {
+      setMessage('건축물대장 조회 '+(done+1)+' / '+list.length+' : '+address);
+      try {
+        const result=await callApi({action:'ledger_fill_address',address});
+        updated+=Number(result.updated||0);
+        skipped+=Number(result.skipped||0);
+        errors+=Number(result.errors||0);
+        if(result.reason || result.errors) failures.push({address,reason:result.reason||'일부 매물 저장 실패'});
+        if(result.reason==='공공데이터 API 설정 없음') {done++;break;}
+      } catch(error) {
+        errors++;
+        failures.push({address,reason:error.message||'조회 실패'});
+      }
+      done++;
+      setLedgerReport({total:list.length,done,updated,skipped,errors,failures:[...failures]});
+    }
+    setLedgerReport({total:list.length,done,updated,skipped,errors,failures:[...failures]});
+    await onReload?.();
+    setMessage('건축물대장 보완: '+done+'/'+list.length+'개 주소 처리, '+updated+'개 매물 저장. 실패 주소 '+failures.length+'개. 면적·방향 등 호실별 정보는 별도 검수.');
+  }
+
+  function runLedgerBackfill() {
+    return run('건축물대장 자동 보완을 시작합니다.',fillLedgers);
+  }
+
   function finalizeBatch() {
     if (!batch?.id || !preview) return;
     const force = Boolean(preview.requiresStrongConfirmation);
@@ -141,6 +182,10 @@ export default function GumiVacancyImport({ supabase, onReload }) {
       setMessage(`전체 가져오기가 완료됐습니다. missing ${result.result.missingCount || 0}건.`);
       setConfirmation('');
       await onReload?.();
+      if(autoLedger) {
+        try {await fillLedgers();}
+        catch(error) {setMessage('전체 가져오기는 완료됐지만 건축물대장 보완은 중단됐습니다: '+(error.message||'오류')+'. 아래 버튼으로 다시 실행하세요.');}
+      }
     });
   }
 
@@ -233,6 +278,17 @@ export default function GumiVacancyImport({ supabase, onReload }) {
           </div>}
         </section>
       )}
+
+      <section className="gumi-finalize-panel">
+        <h3>건축물대장 자동 보완</h3>
+        <label><input type="checkbox" checked={autoLedger} disabled={busy} onChange={e=>setAutoLedger(e.target.checked)} /> 전체 가져오기 완료 후 자동 보완</label>
+        <p>구미공실 출처가 확인된 활성 간편매물만 대상으로, 주소가 일치하는 단일 건물의 공적 자료를 빈 항목에만 채웁니다. 여러 동 또는 주소 불일치는 수동 확인 대상입니다. 매물의 공개·승인 상태는 변경하지 않습니다.</p>
+        <button type="button" onClick={runLedgerBackfill} disabled={!session||busy||batch?.status==='open'}>기존 구미공실 매물 건축물대장 일괄 보완</button>
+        {ledgerReport&&<div>
+          <p>주소 처리 {ledgerReport.done}/{ledgerReport.total} · 매물 보완 {ledgerReport.updated}건 · 건너뜀 {ledgerReport.skipped}건 · 오류 {ledgerReport.errors}건</p>
+          {ledgerReport.failures.length>0&&<details><summary>조회·저장 실패 주소 {ledgerReport.failures.length}개</summary><ul>{ledgerReport.failures.map((v,i)=><li key={i}>{v.address} — {v.reason}</li>)}</ul></details>}
+        </div>}
+      </section>
 
       <section className="gumi-quick-review"><div><h3>최소정보 미충족 간편매물 검수</h3><button type="button" onClick={loadQuickReview} disabled={!session || busy}>검수대기 불러오기</button></div>
         {quickReview.map((property) => <article key={property.id}><div><strong>매물번호 {property.listing_number} · {property.title}</strong><p>{property.address} / {property.real_unit || '호실 미확인'} · {property.deposit}/{property.rent}</p>{property.missing_fields?.length > 0 && <p className="gumi-missing-fields">공개 필수정보 부족: {property.missing_fields.join(', ')}</p>}</div><button type="button" onClick={() => approveQuick(property.id)} disabled={busy || property.missing_fields?.length > 0}>필수정보 확인 후 공개</button></article>)}
