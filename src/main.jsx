@@ -185,7 +185,7 @@ badgesText: '',
   move_in: '',
   approval_date: '',
   main_use: '',
-  room_bath: '',
+  room_bath: '방 1 / 욕실 1',
   structure: '',
   floor_count: '',
   basement_floor_count: '',
@@ -5481,6 +5481,12 @@ setStaffProperties(data || []);
     let next = typeof updater === 'function' ? updater(base) : updater;
     if (!editingId && typeof updater === 'function') {
       const oldRoom=isStandardRoomRental(base.category,base.trade_type), newRoom=isStandardRoomRental(next.category,next.trade_type);
+      if(base.category!==next.category || base.trade_type!==next.trade_type) {
+        const oldType=String(base.category||'').trim(), newType=String(next.category||'').trim();
+        const layout=type=>/^(?:원룸|미니투룸|미투)/u.test(type)?'방 1 / 욕실 1':/^투룸/u.test(type)?'방 2 / 욕실 1':'';
+        const previous=layout(oldType), desired=newRoom?layout(newType):'';
+        if(!next.room_bath || (oldRoom && next.room_bath===previous)) next={...next,room_bath:desired};
+      }
       if(oldRoom!==newRoom) {
         const current=linesToArray(next.convenienceText);
         next={...next,convenienceText:(newRoom?[...new Set([...current,...ROOM_STANDARD_OPTIONS])]:current.filter(v=>!ROOM_STANDARD_OPTIONS.includes(v))).join('\n')};
