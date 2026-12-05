@@ -4,7 +4,7 @@ import { supabase, isSupabaseReady } from './supabaseClient';
 import GumiVacancyImport from './GumiVacancyImport';
 import AIConsultation, { AIConsultationCallout, ViewingRequestsAdmin, openAiConsultation } from './AIConsultation';
 import './styles.css';
-import { publicLegalDisclosures, recoverRentalFacts, normalizeRecordedDirection, normalizeRecordedArea, normalizeMaintenanceText, splitBuildingUse, formatBuildingUse } from './publicLegalDisclosures.js';
+import { publicLegalDisclosures, recoverRentalFacts, normalizeRecordedDirection, normalizeRecordedArea, normalizeMaintenanceText, splitBuildingUse, formatBuildingUse, isMultiFamilyBuildingSale, isOwnerlessMultiFamilySale } from './publicLegalDisclosures.js';
 
 // 직원 등록 화면은 변경 전 한 화면 간단등록 양식으로 고정합니다.
 // 10단계 위저드는 기록으로 남겨두되 직원에게 표시하지 않습니다.
@@ -5054,6 +5054,8 @@ async function copyAiAdText(text, label) {
 // Check the actual admin inputs, not inferred rental defaults or advertising copy.
 const adminIsLand = /^(토지|임야)(?:\s|매매|$)/u.test(String(form.category || ''));
 const adminWholeBuilding = /원룸건물|다가구\s*매매|건물\s*매매/u.test(String(form.category || ''));
+const adminMultiFamilySale = isMultiFamilyBuildingSale(form);
+const adminOwnerlessSale = isOwnerlessMultiFamilySale(form);
 const adminDirection = String(form.direction || '').match(/^(남동향|남서향|북동향|북서향|동향|서향|남향|북향)(?:\s*[/()]?\s*(.*?기준)\s*\)?)?$/u);
 const adminRooms = readAdminRoomCounts(form.room_bath);
 const adminHousing = /주택|주거|오피스텔|기숙사|고시원/u.test(String(form.main_use || '')) || /원룸|미투|미니투룸|투룸|쓰리룸|아파트|빌라|다가구/u.test(String(form.category || ''));
@@ -5062,7 +5064,8 @@ const adminLegalMissing = isAdminMode && entryMode !== 'simple' ? [
   !/\d/u.test(recordedAdValue(form.area)) && '면적',
   ...(!adminIsLand ? [
     !adminDirection && '방향',
-    (!adminDirection?.[2] || !(adminHousing ? /^(?:주실|거실|안방|방|침실)(?:\s*창)?\s*기준$/u : /^(?:주출입구|주된 출입구|주 출입구)\s*기준$/u).test(adminDirection[2])) && '방향 기준',
+    (!adminDirection?.[2] || !(adminOwnerlessSale ? /^(?:주출입구|주된 출입구|주 출입구)\s*기준$/u : adminHousing ? /^(?:주실|거실|안방|방|침실)(?:\s*창)?\s*기준$/u : /^(?:주출입구|주된 출입구|주 출입구)\s*기준$/u).test(adminDirection[2])) && '방향 기준',
+    adminMultiFamilySale && !String(form.owner_unit || '').trim() && '주인세대 여부',
     adminHousing && !/^\d+$/u.test(adminRooms.rooms) && '방 수',
     !/^\d+$/u.test(adminRooms.baths) && (adminHousing ? '욕실 수' : '화장실 수'),
     !(/\d/u.test(String(form.total_floor_info || form.floor_count || '')) || /(?:총|지상)\s*\d+\s*층/u.test(String(form.floor_info || ''))) && '총층수',
@@ -8205,10 +8208,17 @@ if (isStaffMode && currentStaff?.code) {
                     placeholder="지상 4층 / 지하 1층"
                   />
                 </div>
+                {adminMultiFamilySale && <div className="two-cols">
+                  <SelectField label="주인세대 여부" value={adminOwnerlessSale ? '없음' : form.owner_unit || '선택'} options={[...new Set(['선택','있음','없음',form.owner_unit].filter(Boolean))]} onChange={(v) => {
+                    const next = v === '선택' ? '' : v;
+                    setLatestForm(prev => ({...prev,owner_unit:next,direction:next==='없음' || isOwnerlessMultiFamilySale(prev) ? '' : prev.direction}));
+                  }} />
+                  {adminOwnerlessSale && <p className="muted">주인세대 없음 · 실제 건물 주출입구 방향을 선택하세요.</p>}
+                </div>}
                 <div className="three-cols">
                   <Field label="방향 (실제 방향과 기준)" value={form.direction ?? ''} onChange={(v) => { updateField('direction', v); setDirectionChoice(String(v).match(/^(남동향|남서향|북동향|북서향|동향|서향|남향|북향)/u)?.[1] || '확인필요'); }} placeholder="예: 남동향 / 거실 기준" />
-                  <SelectField label="실제 방향 선택" value={adminDirection?.[1] || '선택'} options={['선택', ...DIRECTION_OPTIONS.filter(v => v !== '확인필요')]} onChange={(v) => { if (v !== '선택') updateField('direction', [v, adminDirection?.[2]].filter(Boolean).join(' / ')); }} />
-                  <SelectField label="방향 기준 선택" value={adminDirection?.[2] || '선택'} options={[...new Set(['선택', adminDirection?.[2], ...(adminHousing ? ['거실 기준','안방 기준','방 기준','주실 기준'] : ['주된 출입구 기준'])].filter(Boolean))]} onChange={(v) => { if (v !== '선택' && adminDirection) updateField('direction', adminDirection[1] + ' / ' + v); }} />
+                  <SelectField label="실제 방향 선택" value={adminDirection?.[1] || '선택'} options={['선택', ...DIRECTION_OPTIONS.filter(v => v !== '확인필요')]} onChange={(v) => { if (v !== '선택') updateField('direction', [v, adminOwnerlessSale ? '주출입구 기준' : adminDirection?.[2]].filter(Boolean).join(' / ')); }} />
+                  <SelectField label="방향 기준 선택" value={adminDirection?.[2] || '선택'} options={[...new Set(['선택', adminOwnerlessSale ? undefined : adminDirection?.[2], ...(adminOwnerlessSale ? ['주출입구 기준'] : adminHousing ? ['거실 기준','안방 기준','방 기준','주실 기준'] : ['주된 출입구 기준'])].filter(Boolean))]} onChange={(v) => { if (v !== '선택' && adminDirection) updateField('direction', adminDirection[1] + ' / ' + v); }} />
                   <Field label="방/욕실·세대 구성 (기존 내용)" value={form.room_bath} onChange={(v) => updateField('room_bath', v)} placeholder="방 1 / 욕실 1" />
                   <Field label="총 방 수 (개)" inputMode="numeric" value={adminRooms.rooms} onChange={(v) => { if (/^\d*$/u.test(v)) updateField('room_bath', writeAdminRoomCounts(form.room_bath, v, adminRooms.baths)); }} />
                   <Field label={adminHousing ? "총 욕실 수 (개)" : "총 화장실 수 (개)"} inputMode="numeric" value={adminRooms.baths} onChange={(v) => { if (/^\d*$/u.test(v)) updateField('room_bath', writeAdminRoomCounts(form.room_bath, adminRooms.rooms, v)); }} />
@@ -8418,7 +8428,7 @@ if (isStaffMode && currentStaff?.code) {
     </div>
     <div>
       <span>방향</span>
-      <strong>{entryValues.direction ? formatListingDirection(entryValues.direction, entryCategory, form.main_use) : `미입력 / ${listingDirectionBasis(entryCategory, form.main_use)}`}{entryValues.proposedDirection ? ' (실제 확인 필요)' : ''}</strong>
+      <strong>{entryValues.direction ? formatListingDirection(entryValues.direction, entryCategory, form.main_use) : `미입력 / ${adminOwnerlessSale ? '주출입구 기준' : listingDirectionBasis(entryCategory, form.main_use)}`}{adminOwnerlessSale ? ' · 주인세대 없음' : ''}{entryValues.proposedDirection ? ' (실제 확인 필요)' : ''}</strong>
     </div>
 
     <div>
@@ -9250,6 +9260,7 @@ if (isStaffMode && currentStaff?.code) {
 
     const instagramDirection = [
       cleanInstagramText(property.direction),
+      isOwnerlessMultiFamilySale(property) ? '주인세대 없음' : '',
       instagramDirectionBasis
         ? `(${instagramDirectionBasis})`
         : ''
@@ -10941,7 +10952,7 @@ function getBlogMaintenanceBreakdown(normalized) {
 }
 
 function blogDirectionBasisValid(data) {
-  return (data.housing ? /^(?:주실|거실|안방|방|침실)(?:\s*창)?(?:\s*\([^)]*\))?\s*기준$/u : /^(?:주출입구|주된 출입구|주 출입구)\s*기준$/u).test(data.direction_basis);
+  return (isOwnerlessMultiFamilySale(data.raw || {}) ? /^(?:주출입구|주된 출입구|주 출입구)\s*기준$/u : data.housing ? /^(?:주실|거실|안방|방|침실)(?:\s*창)?(?:\s*\([^)]*\))?\s*기준$/u : /^(?:주출입구|주된 출입구|주 출입구)\s*기준$/u).test(data.direction_basis);
 }
 function validateNaverBlogAd({ body, normalized }) {
   const warnings = [];
@@ -11149,7 +11160,7 @@ function buildNaverBlogAd(property) {
   const section = (heading, lines) => [
     heading, '', ...lines.filter(Boolean)
   ];
-  const directionText = [data.direction, data.direction_basis ? `(${data.direction_basis})` : ''].join('');
+  const directionText = [data.direction, data.direction_basis ? `(${data.direction_basis}${isOwnerlessMultiFamilySale(data.raw || {}) ? ' · 주인세대 없음' : ''})` : ''].join('');
   const legalRequired = (label, value) => legalLine(label, value);
   const floorText = [data.floor, data.total_floors].filter(Boolean).join(' / ');
   const basicInfo = [
