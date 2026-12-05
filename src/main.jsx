@@ -4626,6 +4626,8 @@ function withAdvertisingChannelTag(tags, channelTag, completed) {
 
 function AdminModal({ mode, setMode, isAdmin, setIsAdmin, onClose, properties, reload, refreshAdminPublishedProperties }) {
   const [password, setPassword] = useState('');
+  const [ownerEmail, setOwnerEmail] = useState('');
+  const [ownerLoginBusy, setOwnerLoginBusy] = useState(false);
   const [form, setForm] = useState(() => mode === 'staff'
     ? { ...emptyForm, convenienceText: '', safetyText: '', educationText: '' }
     : emptyForm);
@@ -4718,7 +4720,6 @@ const [buildingLedgerSearching, setBuildingLedgerSearching] = useState(false);
     }
   });
   const lookupInputRef = useRef(null);
-  const adminPassword = import.meta.env.VITE_ADMIN_PASSWORD || ['3', '8', '8', '3'].join('');
   const staffPassword = import.meta.env.VITE_STAFF_PASSWORD || ['0', '0', '0', '0'].join('');
   const isStaffMode = mode === 'staff';
   const isAdminMode = mode === 'admin';
@@ -5136,6 +5137,52 @@ const ledgerPreviewItems = [
   ['대지면적', form.land_area]
 ].filter(([, value]) => String(value || '').trim());
 
+  async function verifyOwnerSession(session) {
+    if (!session?.access_token) return false;
+    const response=await fetch('/api/gumi-vacancy-import',{
+      method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+session.access_token},
+      body:JSON.stringify({action:'check_admin_session'})
+    });
+    const result=await response.json();
+    if(!response.ok || !result.authorized) throw new Error(result.error || '대표 관리자 권한을 확인하지 못했습니다.');
+    return true;
+  }
+
+  useEffect(() => {
+    if (!isAdminMode || !isSupabaseReady) return;
+    let active=true;
+    let generation=0;
+    const validate=async session=>{
+      const version=++generation;
+      try {
+        const verified=await verifyOwnerSession(session);
+        if(active&&version===generation) {
+          setIsAdmin(verified);
+          if(verified) setOwnerEmail(session.user?.email||'');
+        }
+      } catch(error) {
+        if(active&&version===generation) {setIsAdmin(false);setStatus(error.message);}
+      }
+    };
+    setIsAdmin(false);
+    supabase.auth.getSession().then(({data})=>{if(active) void validate(data?.session);});
+    const {data:sub}=supabase.auth.onAuthStateChange((event,session)=>{
+      if(event==='SIGNED_OUT'||!session) {generation++;if(active)setIsAdmin(false);return;}
+      if(event==='SIGNED_IN'||event==='TOKEN_REFRESHED'||event==='USER_UPDATED') setTimeout(()=>{if(active)void validate(session);},0);
+    });
+    return ()=>{active=false;generation++;sub?.subscription?.unsubscribe();};
+  },[isAdminMode,setIsAdmin]);
+
+  async function ownerLogout() {
+    setIsAdmin(false);
+    setPassword('');
+    if(isSupabaseReady) {
+      const {error}=await supabase.auth.signOut({scope:'local'});
+      if(error) setStatus('로그아웃 처리 확인 필요: '+error.message);
+      else setStatus('로그아웃했습니다.');
+    }
+  }
+
   useEffect(() => {
     if (!isAdmin || !isAdminMode || adminView !== 'lookup') return;
     window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
@@ -5187,7 +5234,8 @@ const ledgerPreviewItems = [
     updateField('room_bath', `방 ${defaults[1]} / 욕실 ${defaults[2]}`);
   }, [quickRoomType, isStaffMode, editingId]);
 
-function chooseMode(nextMode) {
+async function chooseMode(nextMode) {
+  if(nextMode==='staff' && isSupabaseReady) {const {error}=await supabase.auth.signOut({scope:'local'});if(error){setStatus('대표 세션 종료 실패. 다시 시도해주세요.');return;}}
   // Staff's new listing begins with no unverified options selected.
   if (nextMode === 'staff' && !editingId) {
     setLatestForm((prev) => ({ ...prev, convenienceText: '', safetyText: '', educationText: '' }));
@@ -5312,8 +5360,34 @@ setStaffProperties(data || []);
 }
     async function login(e) {
     e.preventDefault();
-    const expectedPassword = isStaffMode ? staffPassword : adminPassword;
-   if (password === expectedPassword) {
+    if(isAdminMode) {
+      if(ownerLoginBusy) return;
+      if(!isSupabaseReady) {setStatus('인증 서버에 연결할 수 없습니다.');return;}
+      if(!ownerEmail.trim()||!password) {setStatus('대표 관리자 이메일과 비밀번호를 입력해주세요.');return;}
+      setOwnerLoginBusy(true);
+      setStatus('서버에서 대표 권한을 확인하고 있습니다.');
+      try {
+        const {data,error}=await supabase.auth.signInWithPassword({email:ownerEmail.trim(),password});
+        if(error) throw new Error('대표 이메일 또는 비밀번호를 확인해주세요.');
+        if(!await verifyOwnerSession(data.session)) throw new Error('대표 관리자 권한이 없습니다.');
+        setCurrentStaff(null);
+        setIsAdmin(true);
+        setStatus('대표 관리자 통합 로그인이 완료됐습니다.');
+      } catch(error) {
+        setIsAdmin(false);
+        await supabase.auth.signOut({scope:'local'});
+        setStatus(error.message || '대표 로그인 실패');
+      } finally {setPassword('');setOwnerLoginBusy(false);}
+      return;
+    }
+    if (isStaffMode && password === staffPassword) {
+      if(isSupabaseReady) {
+        const {data}=await supabase.auth.getSession();
+        if(data?.session) {
+          const {error}=await supabase.auth.signOut({scope:'local'});
+          if(error){setStatus('대표 세션 종료 실패. 다시 시도해주세요.');return;}
+        }
+      }
   if (isStaffMode && (!form.staff_name.trim() || !form.staff_code.trim())) {
     setStatus('담당자 이름과 담당자 코드를 입력해주세요.');
     return;
@@ -6947,7 +7021,7 @@ updated_by: isStaffMode ? (currentStaff?.name || formForSave.staff_name || '직�
           const { data: authData } = await supabase.auth.getSession();
           const accessToken = authData?.session?.access_token;
           if (!accessToken) {
-            setDuplicateWarning({ duplicate, message: '기존 quick 매물을 발견했습니다. 구미공실 가져오기 메뉴에서 안전한 관리자 로그인 후 다시 저장하세요.', hasUnit });
+            setDuplicateWarning({ duplicate, message: '기존 quick 매물을 발견했습니다. 대표 관리자 통합 로그인을 다시 한 후 저장하세요.', hasUnit });
             setStatus('인증되지 않은 상태에서는 quick 매물을 덮어쓰거나 새 중복 매물을 만들 수 없습니다.');
             return;
           }
@@ -7248,6 +7322,7 @@ if (isStaffMode && currentStaff?.code) {
             <p className="eyebrow">ADMIN</p>
             <h2>매물 관리자</h2>
           </div>
+          {isAdminMode && isAdmin && <button type="button" className="small-btn" onClick={ownerLogout}>대표 로그아웃</button>}
           <button className="icon-btn" onClick={onClose}>×</button>
         </div>
         {mode && (
@@ -7338,11 +7413,12 @@ if (isStaffMode && currentStaff?.code) {
             </button>
             <button type="button" onClick={() => chooseMode('admin')}>
               <strong>대표 관리자</strong>
-              <span>기존 비밀번호로 로그인해 검수대기 매물을 수정, 승인, 보류, 삭제합니다.</span>
+              <span>대표 이메일과 비밀번호 한 번으로 모든 대표 관리 기능을 사용합니다.</span>
             </button>
           </div>
         ) : !isAdmin ? (
              <form className="login-box" onSubmit={login}>
+            {!isStaffMode && <><label>대표 관리자 이메일</label><input type="email" autoComplete="username" value={ownerEmail} onChange={e=>setOwnerEmail(e.target.value)} placeholder="등록된 대표 관리자 이메일" required /></>}
             <label>{isStaffMode ? '직원용 비밀번호' : '대표 관리자 비밀번호'}</label>
 
             {isStaffMode && (
@@ -7372,8 +7448,8 @@ if (isStaffMode && currentStaff?.code) {
               placeholder="비밀번호 입력"
             />
 
-            <button className="primary-btn" type="submit">
-              {isStaffMode ? '직원용 관리자 들어가기' : '대표 관리자 들어가기'}
+            <button className="primary-btn" type="submit" disabled={ownerLoginBusy}>
+              {isStaffMode ? '직원용 관리자 들어가기' : ownerLoginBusy ? '대표 권한 확인 중' : '대표 관리자 통합 로그인'}
             </button>
 
             <p className="status-text">
