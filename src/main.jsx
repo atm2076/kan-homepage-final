@@ -4739,7 +4739,7 @@ const [buildingLedgerSearching, setBuildingLedgerSearching] = useState(false);
         ])
     ).values()
   );
-const duplicatePropertyGroups = (() => {
+const duplicatePropertyGroups = useMemo(() => {
   const grouped = new Map();
   const allItems = [...(properties || [])];
 
@@ -4798,10 +4798,10 @@ const duplicatePropertyGroups = (() => {
         reviewIds.includes(String(item?.id))
       )
   );
-})();
+}, [properties, duplicateWarning, duplicateManagerOpen]);
 
 // AI 관리센터 1단계 V3
-const aiAuditRows = (properties || []).map((property) => {
+const aiAuditRows = useMemo(() => (properties || []).map((property) => {
   const critical = [];
   const warning = [];
   const clean = (value) => String(value ?? '').trim();
@@ -4840,7 +4840,7 @@ const aiAuditRows = (properties || []).map((property) => {
 }).sort((a, b) => {
   const rank = { critical: 0, warning: 1, ok: 2 };
   return (rank[a.level] - rank[b.level]) || (a.score - b.score);
-});
+}), [properties]);
 const aiCriticalCount = aiAuditRows.filter((row) => row.level === 'critical').length;
 const aiWarningCount = aiAuditRows.filter((row) => row.level === 'warning').length;
 const aiOkCount = aiAuditRows.filter((row) => row.level === 'ok').length;
@@ -4848,7 +4848,7 @@ const aiPublishedCount = (properties || []).filter((property) => property.status
 
 const aiAdProperty = (properties || []).find((property) => String(property.id) === String(aiAdPropertyId)) || null;
 const aiAdAudit = aiAdProperty ? aiAuditRows.find((row) => String(row.property.id) === String(aiAdProperty.id)) : null;
-const aiAdBlogSource = aiAdProperty ? buildNaverBlogAd(aiAdProperty) : null;
+const aiAdBlogSource = useMemo(() => aiAdProperty ? buildNaverBlogAd(aiAdProperty) : null, [aiAdProperty]);
 const aiAdDetailUrl = aiAdProperty ? `${window.location.origin}/listing/${encodeURIComponent(aiAdProperty.id)}` : '';
 const aiAdIsSale = Boolean(aiAdProperty && (aiAdProperty.trade_type === '매매' || String(aiAdProperty.category || '').includes('매매')));
 const aiAdText = (value) => String(value ?? '').trim();
@@ -5191,10 +5191,6 @@ const ledgerPreviewItems = [
   ['건축면적', form.building_area],
   ['대지면적', form.land_area]
 ].filter(([, value]) => String(value || '').trim());
-
-  useEffect(() => {
-    latestFormRef.current = form;
-  }, [form]);
 
   useEffect(() => {
     if (!isAdmin || !isAdminMode || adminView !== 'lookup') return;
@@ -5971,6 +5967,7 @@ if (isAdminMode) {
 setEditingId(property.id);
 setStaffView('register');
 setStaffStep(0);
+setEntryMode(isStaffMode ? 'simple' : 'detail');
   setDuplicateWarning(null);
     setAdminDetailProperty(property);
     setAdminDetailTab('public');
@@ -5996,16 +5993,20 @@ setStaffStep(0);
     );
     setQuickFloor(floorText.split('/').map(v=>v.trim()).find(v=>/^\d+\s*층$/u.test(v))?.match(/\d+/u)?.[0] || '');
     setQuickTotalFloor(String(property.floor_count || '').match(/^\d+$/u)?.[0] || String(property.total_floor_info || '').match(/(?:지상|총)\s*(\d+)\s*층/u)?.[1] || floorText.match(/(?:총|지상)\s*(\d+)\s*층/u)?.[1] || '');
-    const roomBathMatch = String(property.room_bath || '').match(/방\s*(\d+).*욕실\s*(\d+)|(\d+)\s*\/\s*(\d+)/);
-    setQuickRoomCount(roomBathMatch?.[1] || roomBathMatch?.[3] || '');
-    setQuickBathCount(roomBathMatch?.[2] || roomBathMatch?.[4] || '');
+    const existingCounts = readAdminRoomCounts(property.room_bath);
+    setQuickRoomCount(existingCounts.rooms);
+    setQuickBathCount(existingCounts.baths);
     const savedDirection = String(property.direction || '').match(
       /^(남동향|남서향|북동향|북서향|동향|서향|남향|북향)/u
     )?.[1] || '확인필요';
     setDirectionChoice(savedDirection);
     setMoveInChoice(property.move_in?.match(/\d{4}/) ? '날짜 직접입력' : (property.move_in || '즉시입주'));
     setMoveInDate(property.move_in?.match(/\d{4}/) ? property.move_in : '');
-    setParkingChoice(property.parking || '주차 확인 필요');
+    const oldParking = String(property.parking || '');
+    setParkingTotal(oldParking.match(/(?:총\s*)?(\d+)\s*대/u)?.[1] || '');
+    setParkingPerUnit(oldParking.match(/세대당\s*(\d+(?:\.\d+)?)\s*대/u)?.[1] || '');
+    setParkingMemo('');
+    setParkingChoice(PARKING_OPTIONS.find(v => oldParking.split('/').map(x => x.trim()).includes(v)) || '');
     setHeatingChoice(linesToArray(property.convenience).find((item) => item.startsWith('난방:'))?.replace('난방:', '').trim() || '확인필요');
     setElevatorChoice(property.elevator || '확인필요');
     setPostStatusLabel(property.status === 'published' ? '공개중' : property.status === 'hold' ? '비공개' : '임시저장');
@@ -7566,8 +7567,8 @@ if (isStaffMode && currentStaff?.code) {
                           }}
                         />
                         <div className="two-cols">
-                          <Field label="면적(㎡)" value={recordedAdValue(form.area)} onChange={(v) => updateField('area', v)} placeholder={entryValues.proposedArea || '실제 면적'} />
-                          <Field label="방향" value={entryValues.direction} onChange={(v) => updateField('direction', v)} placeholder="실제 방향 및 기준" />
+                          <Field label="면적(㎡)" value={form.area ?? ''} onChange={(v) => updateField('area', v)} placeholder={entryValues.proposedArea || '실제 면적'} />
+                          <Field label="방향" value={form.direction ?? ''} onChange={(v) => updateField('direction', v)} placeholder="실제 방향 및 기준" />
                         </div>
                         {(entryValues.proposedArea || entryValues.proposedDirection) && <p className="muted">기본값입니다. 실제와 다르면 수정하세요. 저장 시 확인합니다.</p>}
                       </section>
@@ -7900,7 +7901,7 @@ if (isStaffMode && currentStaff?.code) {
       placeholder="예: 정화조비, 건물청소비"
     />
 
-    {(isAdminMode || isStaffMode) && <div className="two-cols"><Field label="전용면적(㎡, 실제 확인값)" value={entryValues.area} onChange={(v) => updateField("area", v)} placeholder="실제 면적" /><Field label="건축물대장상 용도" value={form.main_use} onChange={(v) => updateField("main_use", v)} placeholder="예: 다가구주택" /></div>}
+    {(isAdminMode || isStaffMode) && <div className="two-cols"><Field label="전용면적(㎡, 실제 확인값)" value={form.area ?? ''} onChange={(v) => updateField("area", v)} placeholder={entryValues.proposedArea || "실제 면적"} /><Field label="건축물대장상 용도" value={form.main_use} onChange={(v) => updateField("main_use", v)} placeholder="예: 다가구주택" /></div>}
     <Field label="관리비 세부내역 (확인 후 입력)" value={form.maintenance_includes || ""} onChange={(v) => updateField("maintenance_includes", v)} placeholder="임대인 세부내역 미제공 또는 항목별 실제 금액" />
     <section className="quick-field-section">
       <h4>7. 층 / 호수</h4>
@@ -8337,7 +8338,7 @@ if (isStaffMode && currentStaff?.code) {
                 <summary>3. 상세정보 더 입력하기</summary>
                  {(entryValues.proposedArea || entryValues.proposedDirection) && <p className="muted">자동 제안값은 아직 저장된 정보가 아닙니다. 실제 매물과 일치하는지 확인한 후 <button type="button" className="small-btn" onClick={confirmEntryFacts}>실제와 일치 확인</button> 또는 직접 수정하고 저장하세요.</p>}
                 <div className="two-cols">
-                  <Field label="면적(㎡)" value={recordedAdValue(form.area)} onChange={(v) => updateField('area', v)} placeholder={entryValues.proposedArea || '실제 면적'} />
+                  <Field label="면적(㎡)" value={form.area ?? ''} onChange={(v) => updateField('area', v)} placeholder={entryValues.proposedArea || '실제 면적'} />
                   <Field
                     label="총층수"
                     value={form.total_floor_info || form.floor_info}
@@ -8346,7 +8347,7 @@ if (isStaffMode && currentStaff?.code) {
                   />
                 </div>
                 <div className="three-cols">
-                  <Field label="방향 (실제 방향과 기준)" value={recordedAdValue(form.direction)} onChange={(v) => { updateField('direction', v); setDirectionChoice(String(v).match(/^(남동향|남서향|북동향|북서향|동향|서향|남향|북향)/u)?.[1] || '확인필요'); }} placeholder="예: 남동향 / 거실 기준" />
+                  <Field label="방향 (실제 방향과 기준)" value={form.direction ?? ''} onChange={(v) => { updateField('direction', v); setDirectionChoice(String(v).match(/^(남동향|남서향|북동향|북서향|동향|서향|남향|북향)/u)?.[1] || '확인필요'); }} placeholder="예: 남동향 / 거실 기준" />
                   <SelectField label="실제 방향 선택" value={adminDirection?.[1] || '선택'} options={['선택', ...DIRECTION_OPTIONS.filter(v => v !== '확인필요')]} onChange={(v) => { if (v !== '선택') updateField('direction', [v, adminDirection?.[2]].filter(Boolean).join(' / ')); }} />
                   <SelectField label="방향 기준 선택" value={adminDirection?.[2] || '선택'} options={[...new Set(['선택', adminDirection?.[2], ...(adminHousing ? ['거실 기준','안방 기준','방 기준','주실 기준'] : ['주된 출입구 기준'])].filter(Boolean))]} onChange={(v) => { if (v !== '선택' && adminDirection) updateField('direction', adminDirection[1] + ' / ' + v); }} />
                   <Field label="방/욕실·세대 구성 (기존 내용)" value={form.room_bath} onChange={(v) => updateField('room_bath', v)} placeholder="방 1 / 욕실 1" />
