@@ -3706,10 +3706,7 @@ function FilterChipGroup({ label, value, options, onChange }) {
     <div className="customer-filter-block">
       <h3>{label}</h3>
       <div className="filter-chip-wrap">
-        {standardOptions.length>0 && <div style={{gridColumn:'1/-1'}}><strong>기본 항목</strong> <span>신규 등록 자동 선택 · 예외만 변경</span></div>}
-        {standardOptions.map(option=><button key={'base-'+option} type="button" className={selected.includes(option)?'selected':''} aria-pressed={selected.includes(option)} onClick={()=>toggleOption(option)}>{selected.includes(option)?'✓ ':''}{option}</button>)}
-        {standardOptions.length>0 && <div style={{gridColumn:'1/-1'}}><strong>직접 선택할 추가 항목</strong></div>}
-        {(extraOptions||options.filter(v=>!standardOptions.includes(v))).map((option) => (
+        {options.map((option) => (
           <button key={option} type="button" className={value === option ? 'active' : ''} onClick={() => onChange(option)}>
             {option}
           </button>
@@ -5453,7 +5450,7 @@ setStaffProperties(data || []);
   function setLatestForm(updater) {
     const base = latestFormRef.current || form;
     let next = typeof updater === 'function' ? updater(base) : updater;
-    if (!editingId) {
+    if (!editingId && typeof updater === 'function') {
       const oldRoom=isStandardRoomRental(base.category,base.trade_type), newRoom=isStandardRoomRental(next.category,next.trade_type);
       if(oldRoom!==newRoom) {
         const current=linesToArray(next.convenienceText);
@@ -14153,7 +14150,11 @@ function SelectableOptionGroup({ label, value, options, onChange, placeholder = 
         <span>{selected.length}개 선택</span>
       </div>
       <div className="option-button-grid">
-        {options.map((option) => (
+        {standardOptions.length>0 && <div style={{gridColumn:'1/-1'}}><strong>기본 항목</strong> <span>신규 등록 자동 선택 · 예외만 변경</span></div>}
+        {standardOptions.map(option=><button key={'base-'+option} type="button" className={selected.includes(option)?'selected':''} aria-pressed={selected.includes(option)} onClick={()=>toggleOption(option)}>{selected.includes(option)?'✓ ':''}{option}</button>)}
+        {extraOptions && <button type="button" className={selected.includes('인덕션')?'selected':''} onClick={()=>toggleOption('인덕션')}>인덕션 (가스레인지 대체)</button>}
+        {standardOptions.length>0 && <div style={{gridColumn:'1/-1'}}><strong>직접 선택할 추가 항목</strong></div>}
+        {(extraOptions||options.filter(v=>!standardOptions.includes(v))).map((option) => (
           <button
             key={option}
             type="button"
