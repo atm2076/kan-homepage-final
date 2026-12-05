@@ -5106,12 +5106,35 @@ async function copyAiAdText(text, label) {
 }
 
 
+// Check the actual admin inputs, not inferred rental defaults or advertising copy.
+const adminIsLand = /^(토지|임야)(?:\s|매매|$)/u.test(String(form.category || ''));
+const adminWholeBuilding = /원룸건물|다가구\s*매매|건물\s*매매/u.test(String(form.category || ''));
+const adminDirection = String(form.direction || '').match(/^(남동향|남서향|북동향|북서향|동향|서향|남향|북향)(?:\s*[/()]?\s*(.*?기준)\s*\)?)?$/u);
+const adminRooms = readAdminRoomCounts(form.room_bath);
+const adminHousing = /주택|주거|오피스텔|기숙사|고시원/u.test(String(form.main_use || '')) || /원룸|미투|미니투룸|투룸|쓰리룸|아파트|빌라|다가구/u.test(String(form.category || ''));
+const adminLegalMissing = isAdminMode ? [
+  !recordedAdValue(form.main_use) && (adminIsLand ? '지목' : '건축물 용도'),
+  !recordedAdValue(form.area) && '면적',
+  ...(!adminIsLand ? [
+    !adminDirection && '방향',
+    (!adminDirection?.[2] || !(adminHousing ? /^(?:주실|거실|안방|방|침실)(?:\s*창)?\s*기준$/u : /^(?:주출입구|주된 출입구|주 출입구)\s*기준$/u).test(adminDirection[2])) && '방향 기준',
+    adminHousing && !/^\d+$/u.test(adminRooms.rooms) && '방 수',
+    !/^\d+$/u.test(adminRooms.baths) && (adminHousing ? '욕실 수' : '화장실 수'),
+    !recordedAdValue(form.total_floor_info || form.floor_count || form.floor_info) && '총층수',
+    !adminWholeBuilding && !/^\d+\s*층|(?:^|\/\s*)\d+\s*층/u.test(String(form.floor_info || '')) && '해당 층 확인',
+    !recordedAdValue(form.approval_date) && '사용승인일',
+    !recordedAdValue(form.move_in) && '입주가능일',
+    !/\d+\s*대/u.test(String(form.parking || '')) && '주차대수',
+    adminHousing && !/\d|없음/u.test(String(form.maintenance_fee || '')) && '관리비 금액',
+  ] : []),
+].filter(Boolean) : [];
 const quickMissingItems = [
+  ...adminLegalMissing,
   !isStaffMode && !form.title && '제목',
   !form.address && '주소',
-  quickTradeType === '매매' ? (!form.sale_price && '매매가') : (!form.deposit && '보증금'),
-  quickTradeType !== '매매' && !form.rent && '월세',
-  !(form.room_bath || ROOM_BATH_DEFAULTS[quickRoomType]) && '방/욕실',
+  (isAdminMode ? form.trade_type : quickTradeType) === '매매' ? (!form.sale_price && '매매가') : (!form.deposit && '보증금'),
+  !['매매', '전세'].includes(isAdminMode ? form.trade_type : quickTradeType) && !form.rent && '월세',
+  !isAdminMode && !(form.room_bath || ROOM_BATH_DEFAULTS[quickRoomType]) && '방/욕실',
   photoUrls.length === 0 && '사진',
   listingFloorConflict(quickFloor ? `${quickFloor}층 / 총 ${quickTotalFloor || form.floor_count || ''}층` : form.floor_info, form.total_floor_info, form.floor_count),
   ...((!String(entryTrade).includes('매매') && /원룸|미니투룸|미투|투룸|쓰리룸|주택|아파트|빌라|오피스텔/u.test(entryCategory)) ? [!entryValues.area && '전용면적', !/^(남동향|남서향|북동향|북서향|동향|서향|남향|북향)/u.test(entryValues.direction) && '방향', (entryValues.proposedArea || entryValues.proposedDirection) && '면적·방향 기본값 실제 확인'] : []),
@@ -6903,7 +6926,7 @@ async function deleteDuplicateProperty(property) {
           ...sourceForm,
           area: resolvedEntry.area,
           direction: directionText,
-          floor_info: storedFloorInfo || sourceForm.floor_info
+          floor_info: sourceForm.floor_info
         };
 
     if (!saveForm.title.trim()) {
@@ -8153,7 +8176,7 @@ if (isStaffMode && currentStaff?.code) {
 
     <div>
       <span>관리비</span>
-      <strong>{isStaffMode ? maintenanceType : (form.maintenance_fee || '월세에 포함')}</strong>
+      <strong>{isStaffMode ? maintenanceType : (form.maintenance_fee || '미입력')}</strong>
     </div>
 
     <div>
@@ -8163,11 +8186,11 @@ if (isStaffMode && currentStaff?.code) {
 
     <div>
       <span>입주가능일</span>
-      <strong>{form.move_in || '즉시입주 협의'}</strong>
+      <strong>{form.move_in || '미입력'}</strong>
     </div>
 
     <div>
-      <span>전용면적</span>
+      <span>{adminIsLand ? '토지면적' : adminWholeBuilding ? '건물 면적' : '전용면적'}</span>
       <strong>{entryValues.area || '미입력'}{entryValues.proposedArea ? ' (실제 확인 필요)' : ''}</strong>
     </div>
     <div>
@@ -8323,9 +8346,14 @@ if (isStaffMode && currentStaff?.code) {
                   />
                 </div>
                 <div className="three-cols">
-                  <Field label="방향" value={recordedAdValue(form.direction)} onChange={(v) => { updateField('direction', v); setDirectionChoice(String(v).match(/^(남동향|남서향|북동향|북서향|동향|서향|남향|북향)/u)?.[1] || '확인필요'); }} placeholder={entryValues.proposedDirection || '실제 방향 및 기준'} />
-                  <Field label="방/욕실" value={form.room_bath} onChange={(v) => updateField('room_bath', v)} placeholder="1/1" />
-                  <Field label="주차" value={form.parking} onChange={(v) => updateField('parking', v)} placeholder="8대" />
+                  <Field label="방향 (실제 방향과 기준)" value={recordedAdValue(form.direction)} onChange={(v) => { updateField('direction', v); setDirectionChoice(String(v).match(/^(남동향|남서향|북동향|북서향|동향|서향|남향|북향)/u)?.[1] || '확인필요'); }} placeholder="예: 남동향 / 거실 기준" />
+                  <SelectField label="실제 방향 선택" value={adminDirection?.[1] || '선택'} options={['선택', ...DIRECTION_OPTIONS.filter(v => v !== '확인필요')]} onChange={(v) => { if (v !== '선택') updateField('direction', [v, adminDirection?.[2]].filter(Boolean).join(' / ')); }} />
+                  <SelectField label="방향 기준 선택" value={adminDirection?.[2] || '선택'} options={[...new Set(['선택', adminDirection?.[2], ...(adminHousing ? ['거실 기준','안방 기준','방 기준','주실 기준'] : ['주된 출입구 기준'])].filter(Boolean))]} onChange={(v) => { if (v !== '선택' && adminDirection) updateField('direction', adminDirection[1] + ' / ' + v); }} />
+                  <Field label="방/욕실·세대 구성 (기존 내용)" value={form.room_bath} onChange={(v) => updateField('room_bath', v)} placeholder="방 1 / 욕실 1" />
+                  <Field label="총 방 수 (개)" inputMode="numeric" value={adminRooms.rooms} onChange={(v) => { if (/^\d*$/u.test(v)) updateField('room_bath', writeAdminRoomCounts(form.room_bath, v, adminRooms.baths)); }} />
+                  <Field label={adminHousing ? "총 욕실 수 (개)" : "총 화장실 수 (개)"} inputMode="numeric" value={adminRooms.baths} onChange={(v) => { if (/^\d*$/u.test(v)) updateField('room_bath', writeAdminRoomCounts(form.room_bath, adminRooms.rooms, v)); }} />
+                  <Field label="총 주차대수" value={form.parking} onChange={(v) => updateField('parking', v)} placeholder="총 8대 (없으면 0대)" />
+                  <Field label="해당 층 / 호 (전체 건물은 총층수)" value={form.floor_info} onChange={(v) => updateField('floor_info', v)} placeholder="예: 2층 / 총 4층" />
                 </div>
                 <div className="two-cols">
                   <Field label="건물명" value={form.building_name || ''} onChange={(v) => updateField('building_name', v)} placeholder="예: 칸빌" />
@@ -8334,7 +8362,7 @@ if (isStaffMode && currentStaff?.code) {
                 <div className="three-cols">
                   <Field label="사용승인일" value={form.approval_date} onChange={(v) => updateField('approval_date', v)} placeholder="2007년 10월 25일" />
                   <Field label="구조" value={form.structure} onChange={(v) => updateField('structure', v)} placeholder="철근콘크리트구조" />
-                  <Field label="주용도" value={form.main_use} onChange={(v) => updateField('main_use', v)} placeholder="다가구주택" />
+                  <Field label={adminIsLand ? "토지대장상 지목" : "건축물대장상 용도"} value={form.main_use} onChange={(v) => updateField('main_use', v)} placeholder={adminIsLand ? "예: 대, 전, 답, 임야" : "예: 단독주택, 공동주택, 근린생활시설"} />
                 </div>
                 <div className="two-cols">
                   <Field label="지상층수" value={form.floor_count} onChange={(v) => updateField('floor_count', v)} placeholder="4" />
@@ -8427,7 +8455,8 @@ if (isStaffMode && currentStaff?.code) {
     <h4>4. 공개용 정보</h4>
     <TextArea label="한줄 요약" value={form.summary} onChange={(v) => updateField('summary', v)} rows={2} placeholder="손님 상세 화면 상단에 보일 짧은 요약" />
     <TextArea label="상세 설명" value={form.description} onChange={(v) => updateField('description', v)} rows={4} placeholder="구조, 상태, 장점, 입주 조건 등 공개 가능한 설명" />
-    <TextArea label="관리비 포함 항목" value={form.maintenance_includes} onChange={(v) => updateField('maintenance_includes', v)} rows={3} placeholder="인터넷&#10;공용전기&#10;수도요금" />
+    {(form.category?.includes('매매') || form.trade_type === '매매') && <Field label="월 관리비 (실제 금액 / 없음)" value={form.maintenance_fee} onChange={(v) => updateField('maintenance_fee', v)} placeholder="예: 월 10만원 / 관리비 없음" />}
+    <TextArea label="관리비 포함 항목 및 비목별 금액" value={form.maintenance_includes} onChange={(v) => updateField('maintenance_includes', v)} rows={3} placeholder="예: 공용전기 2만원&#10;수도 2만원&#10;인터넷 1만원&#10;세부금액 미제공 시 그 사유 기록" />
     <SelectableOptionGroup
       label="옵션"
       value={form.convenienceText}
@@ -8438,6 +8467,9 @@ if (isStaffMode && currentStaff?.code) {
     <TextArea label="위치 설명" value={form.location_description} onChange={(v) => updateField('location_description', v)} rows={3} placeholder="공단 출퇴근, 버스, 편의점, 생활권 등" />
     <TextArea label="추천 대상" value={form.recommended_for} onChange={(v) => updateField('recommended_for', v)} rows={3} placeholder="직장인 1인 거주, 넓은 투룸 선호 고객 등" />
     <TextArea label="사진 설명" value={form.photo_captions} onChange={(v) => updateField('photo_captions', v)} rows={4} placeholder="한 줄에 사진 1장 설명&#10;예: 거실 전경&#10;예: 주방과 옵션 상태" />
+    {!adminIsLand && <div className="two-cols">
+      {['위반건축물','미등기건물'].map(flag => <SelectField key={flag} label={flag + ' 여부 (공부 확인)'} value={readAdminLegalFlag(form.legal_notice, flag)} options={['미확인','해당','미해당']} onChange={(v) => updateField('legal_notice', writeAdminLegalFlag(form.legal_notice, flag, v))} />)}
+    </div>}
     <TextArea label="중개대상물 표시·광고 사항" value={form.legal_notice} onChange={(v) => updateField('legal_notice', v)} rows={4} placeholder="추가로 고지할 표시·광고 사항" />
   </section>
 )}
@@ -10794,6 +10826,27 @@ function listingFloorConflict(floorInfo, totalInfo, groundCount) {
   const total = Number(String(groundCount ?? '').match(/^\s*(\d+)\s*$/u)?.[1] || fromTotal || fromFloor);
   const actual = Number(current?.match(/\d+/u)?.[0]);
   return Number.isFinite(actual) && Number.isFinite(total) && total > 0 && actual > total ? '해당 '+actual+'층이 건축물 총 '+total+'층을 초과합니다. 실제 층을 확인하세요.' : '';
+}
+function readAdminRoomCounts(value) {
+  const text = String(value || '');
+  const pair = text.match(/방\s*(\d*)\s*(?:개)?\s*\/\s*(?:욕실|화장실)\s*(\d*)/u) || text.match(/^\s*(\d+)\s*\/\s*(\d+)\s*$/u);
+  return {rooms: pair?.[1] || '', baths: pair?.[2] || ''};
+}
+function writeAdminRoomCounts(value, rooms, baths) {
+  const old = String(value || '');
+  const note = old.replace(/^\s*(?:방\s*\d*\s*(?:개)?\s*\/\s*(?:욕실|화장실)\s*\d*\s*(?:개)?|\d+\s*\/\s*\d+)(?:\s*;\s*)?/u, '').trim();
+  return ('방 ' + rooms + ' / 욕실 ' + baths + (note ? '; ' + note : '')).trim();
+}
+function readAdminLegalFlag(value, flag) {
+  const lines = String(value || '').split(/\r?\n/u).map(v => v.trim());
+  if (lines.some(v => [flag, flag + ': 해당', flag + ': 있음', flag + ': 예'].includes(v))) return '해당';
+  if (lines.includes(flag + ': 미해당')) return '미해당';
+  return '미확인';
+}
+function writeAdminLegalFlag(value, flag, status) {
+  const lines = String(value || '').split(/\r?\n/u).filter(v => ![flag, flag + ': 해당', flag + ': 있음', flag + ': 예', flag + ': 미해당'].includes(v.trim()));
+  if (status !== '미확인') lines.push(flag + ': ' + status);
+  return lines.filter(v => v.trim()).join('\n');
 }
 function listingDirectionBasis(category, mainUse = '') {
   const type = String(category || "");
