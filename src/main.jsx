@@ -5112,15 +5112,15 @@ const adminWholeBuilding = /원룸건물|다가구\s*매매|건물\s*매매/u.te
 const adminDirection = String(form.direction || '').match(/^(남동향|남서향|북동향|북서향|동향|서향|남향|북향)(?:\s*[/()]?\s*(.*?기준)\s*\)?)?$/u);
 const adminRooms = readAdminRoomCounts(form.room_bath);
 const adminHousing = /주택|주거|오피스텔|기숙사|고시원/u.test(String(form.main_use || '')) || /원룸|미투|미니투룸|투룸|쓰리룸|아파트|빌라|다가구/u.test(String(form.category || ''));
-const adminLegalMissing = isAdminMode ? [
+const adminLegalMissing = isAdminMode && entryMode !== 'simple' ? [
   !recordedAdValue(form.main_use) && (adminIsLand ? '지목' : '건축물 용도'),
-  !recordedAdValue(form.area) && '면적',
+  !/\d/u.test(recordedAdValue(form.area)) && '면적',
   ...(!adminIsLand ? [
     !adminDirection && '방향',
     (!adminDirection?.[2] || !(adminHousing ? /^(?:주실|거실|안방|방|침실)(?:\s*창)?\s*기준$/u : /^(?:주출입구|주된 출입구|주 출입구)\s*기준$/u).test(adminDirection[2])) && '방향 기준',
     adminHousing && !/^\d+$/u.test(adminRooms.rooms) && '방 수',
     !/^\d+$/u.test(adminRooms.baths) && (adminHousing ? '욕실 수' : '화장실 수'),
-    !recordedAdValue(form.total_floor_info || form.floor_count || form.floor_info) && '총층수',
+    !(/\d/u.test(String(form.total_floor_info || form.floor_count || '')) || /(?:총|지상)\s*\d+\s*층/u.test(String(form.floor_info || ''))) && '총층수',
     !adminWholeBuilding && !/^\d+\s*층|(?:^|\/\s*)\d+\s*층/u.test(String(form.floor_info || '')) && '해당 층 확인',
     !recordedAdValue(form.approval_date) && '사용승인일',
     !recordedAdValue(form.move_in) && '입주가능일',
@@ -5136,7 +5136,7 @@ const quickMissingItems = [
   !['매매', '전세'].includes(isAdminMode ? form.trade_type : quickTradeType) && !form.rent && '월세',
   !isAdminMode && !(form.room_bath || ROOM_BATH_DEFAULTS[quickRoomType]) && '방/욕실',
   photoUrls.length === 0 && '사진',
-  listingFloorConflict(quickFloor ? `${quickFloor}층 / 총 ${quickTotalFloor || form.floor_count || ''}층` : form.floor_info, form.total_floor_info, form.floor_count),
+  listingFloorConflict(isAdminMode && entryMode !== 'simple' ? form.floor_info : quickFloor ? `${quickFloor}층 / 총 ${quickTotalFloor || form.floor_count || ''}층` : form.floor_info, form.total_floor_info, form.floor_count),
   ...((!String(entryTrade).includes('매매') && /원룸|미니투룸|미투|투룸|쓰리룸|주택|아파트|빌라|오피스텔/u.test(entryCategory)) ? [!entryValues.area && '전용면적', !/^(남동향|남서향|북동향|북서향|동향|서향|남향|북향)/u.test(entryValues.direction) && '방향', (entryValues.proposedArea || entryValues.proposedDirection) && '면적·방향 기본값 실제 확인'] : []),
 ].filter(Boolean);
 
@@ -6871,7 +6871,7 @@ async function deleteDuplicateProperty(property) {
     ].filter(Boolean).join(' / ');
     const storedFloorInfo = floorInfo;
     const roomBathText = quickRoomCount || quickBathCount ? `방 ${quickRoomCount || 0} / 욕실 ${quickBathCount || 0}` : '';
-    const floorConflict = listingFloorConflict(storedFloorInfo || sourceForm.floor_info, sourceForm.total_floor_info, sourceForm.floor_count);
+    const floorConflict = listingFloorConflict(isAdminMode && entryMode !== 'simple' ? sourceForm.floor_info : storedFloorInfo || sourceForm.floor_info, sourceForm.total_floor_info, sourceForm.floor_count);
     if (floorConflict) { setStatus(floorConflict); return; }
     const resolvedEntry = resolveListingEntry(sourceForm, isStaffMode ? quickRoomType : (sourceForm.category || quickRoomType), isStaffMode ? quickTradeType : sourceForm.trade_type);
     if (resolvedEntry.proposedArea || resolvedEntry.proposedDirection) {
@@ -6926,7 +6926,7 @@ async function deleteDuplicateProperty(property) {
           ...sourceForm,
           area: resolvedEntry.area,
           direction: directionText,
-          floor_info: sourceForm.floor_info
+          floor_info: entryMode === 'simple' ? (storedFloorInfo || sourceForm.floor_info) : sourceForm.floor_info
         };
 
     if (!saveForm.title.trim()) {
@@ -10829,12 +10829,12 @@ function listingFloorConflict(floorInfo, totalInfo, groundCount) {
 }
 function readAdminRoomCounts(value) {
   const text = String(value || '');
-  const pair = text.match(/방\s*(\d*)\s*(?:개)?\s*\/\s*(?:욕실|화장실)\s*(\d*)/u) || text.match(/^\s*(\d+)\s*\/\s*(\d+)\s*$/u);
+  const pair = text.match(/방\s*(\d*)\s*(?:개)?\s*\/?\s*(?:욕실|화장실)\s*(\d*)/u) || text.match(/^\s*(\d+)\s*\/\s*(\d+)\s*$/u);
   return {rooms: pair?.[1] || '', baths: pair?.[2] || ''};
 }
 function writeAdminRoomCounts(value, rooms, baths) {
   const old = String(value || '');
-  const note = old.replace(/^\s*(?:방\s*\d*\s*(?:개)?\s*\/\s*(?:욕실|화장실)\s*\d*\s*(?:개)?|\d+\s*\/\s*\d+)(?:\s*;\s*)?/u, '').trim();
+  const note = old.replace(/^\s*(?:방\s*\d*\s*(?:개)?\s*\/?\s*(?:욕실|화장실)\s*\d*\s*(?:개)?|\d+\s*\/\s*\d+)(?:\s*;\s*)?/u, '').trim();
   return ('방 ' + rooms + ' / 욕실 ' + baths + (note ? '; ' + note : '')).trim();
 }
 function readAdminLegalFlag(value, flag) {
