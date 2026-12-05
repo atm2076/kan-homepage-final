@@ -41,8 +41,9 @@ export default function GumiVacancyImport({ supabase, onReload }) {
   }), [analysis]);
 
   async function callApi(payload) {
-    const token = session?.access_token;
-    if (!token) throw new Error('대표 관리자 세션이 만료되었습니다. 대표 관리자에서 다시 로그인해주세요.');
+    const {data,error:sessionError}=await supabase.auth.getSession();
+    const token = data?.session?.access_token;
+    if (sessionError || !token) throw new Error('대표 관리자 세션이 만료되었습니다. 대표 관리자에서 다시 로그인해주세요.');
     const response = await fetch('/api/gumi-vacancy-import', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
