@@ -102,7 +102,7 @@ export function canDisplayPublicAd(p = {}) {
   return publicLegalDisclosures(p).missing.length === 0;
 }
 // Existing columns shared by public homepage and SEO routes.
-export const PUBLIC_AD_FACT_COLUMNS = 'category,trade_type,address,deposit,rent,sale_price,area,land_area,main_use,floor_info,total_floor_info,floor_count,room_bath,parking,direction,move_in,approval_date,maintenance_fee,maintenance_includes,legal_notice,description,summary';
+export const PUBLIC_AD_FACT_COLUMNS = 'category,trade_type,owner_unit,address,deposit,rent,sale_price,area,land_area,main_use,floor_info,total_floor_info,floor_count,room_bath,parking,direction,move_in,approval_date,maintenance_fee,maintenance_includes,legal_notice,description,summary';
 const landKinds = /^(전|답|과수원|목장용지|임야|광천지|염전|대|대지|공장용지|학교용지|주차장|주유소용지|창고용지|도로|철도용지|제방|하천|구거|유지|양어장|수도용지|공원|체육용지|유원지|종교용지|사적지|묘지|잡종지)$/u;
 const office = [
   ['중개사무소 명칭','칸공인중개사사무소'],
@@ -111,6 +111,17 @@ const office = [
   ['등록번호','제47190-2023-00014'],
   ['연락처','010-5323-3883 / 054-474-0367']
 ];
+// Special display convention requested by the owner following local official guidance.
+export function isMultiFamilyBuildingSale(p = {}) {
+  const category=clean(p.category).replace(/\s+/gu,'');
+  const use=clean(p.main_use);
+  const sale=clean(p.trade_type)==='매매'||category.includes('매매');
+  return sale && /다가구|원룸건물|건물매매/u.test(category) &&
+    (/다가구주택/u.test(use)||(!use||use==='단독주택')&&/다가구|원룸건물/u.test(category));
+}
+export function isOwnerlessMultiFamilySale(p = {}) {
+  return isMultiFamilyBuildingSale(p) && /^(?:주인세대\s*)?(?:없음|없다|무|0)$/u.test(clean(p.owner_unit));
+}
 export function publicLegalDisclosures(p = {}) {
   p = recoverRentalFacts(p);
   const rows = [], missing = [];
@@ -162,7 +173,9 @@ export function publicLegalDisclosures(p = {}) {
     const dir = normalizeRecordedDirection(p).match(/^(동향|서향|남향|북향|남동향|남서향|북동향|북서향)(?:\s*[/,(]?\s*(.*?기준)\s*\)?)?$/u);
     const basis = first(p.direction_basis,p.direction_base,p.direction_standard,dir?.[2]);
     const validBasis = nonHousing ? /^(주출입구|주된 출입구|주 출입구)\s*기준$/u : /^(방|주실|거실|안방|침실)\s*기준$/u;
-    add('방향',dir&&validBasis.test(basis)?dir[1]+'('+basis+')':'');
+    const ownerless=isOwnerlessMultiFamilySale(p);
+    const basisValid=ownerless ? /^(주출입구|주된 출입구|주 출입구)\s*기준$/u.test(basis) : validBasis.test(basis);
+    add('방향',dir&&basisValid?dir[1]+'('+basis+(ownerless?' · 주인세대 없음':'')+')':'');
     add('입주가능일',p.move_in||p.move_in_date);
     const date = known(p.approval_date);
     const dm = date.match(/^(\d{4})[-./년]\s*(\d{1,2})[-./월]\s*(\d{1,2})/u);
