@@ -64,7 +64,12 @@ export default async function handler(req, res) {
   }
 
   try {
-    const apiKey = process.env.BUILDING_HUB_API_KEY;
+    const configuredKey = String(process.env.BUILDING_HUB_API_KEY || "").trim();
+    // URLSearchParams encodes the key exactly once; accept portal encoded or decoded keys.
+    let apiKey = configuredKey;
+    if (/%[0-9a-f]{2}/i.test(configuredKey)) {
+      try { apiKey = decodeURIComponent(configuredKey); } catch { /* keep original */ }
+    }
 
     if (!apiKey) {
       return res.status(500).json({
@@ -100,7 +105,10 @@ export default async function handler(req, res) {
     const ji = pad4(inputJi || lnbrSlno || "0");
     const platGbCd = inputPlatGbCd || (String(mtYn) === "1" ? "1" : "0");
 
-    if (!sigunguCd || !bjdongCd || !bun) {
+    if (!/^\d{5}$/.test(String(sigunguCd || "")) ||
+        !/^\d{5}$/.test(String(bjdongCd || "")) ||
+        !/^\d{4}$/.test(bun) || bun === "0000" ||
+        !/^\d{4}$/.test(ji) || !/^[012]$/.test(String(platGbCd))) {
       return res.status(400).json({
         ok: false,
         message: "조회에 필요한 값이 부족합니다. admCd 또는 sigunguCd/bjdongCd, bun 또는 lnbrMnnm 값이 필요합니다.",
@@ -121,7 +129,7 @@ export default async function handler(req, res) {
     apiUrl.searchParams.set("numOfRows", numOfRows);
     apiUrl.searchParams.set("_type", "json");
 
-    const response = await fetch(apiUrl.toString());
+    const response = await fetch(apiUrl.toString(), { signal: AbortSignal.timeout(10000) });
     const text = await response.text();
 
     let data;
@@ -130,16 +138,42 @@ export default async function handler(req, res) {
     } catch (error) {
       return res.status(502).json({
         ok: false,
-        message: "공공데이터 응답을 JSON으로 변환하지 못했습니다.",
-        status: response.status,
-        raw: text
+        message: "건축물대장 공공데이터 API 오류: " +
+          (text.match(/<returnReasonCode>\s*([\w-]+)\s*<\/returnReasonCode>/i)?.[1] ||
+            text.match(/<resultCode>\s*([\w-]+)\s*<\/resultCode>/i)?.[1] ||
+            "HTTP " + response.status) + " (인증키, 활용신청 및 API 상태 확인)",
+        status: response.status
       });
     }
 
     const header = data?.response?.header;
     const body = data?.response?.body;
     const items = normalizeItems(data);
-    const firstItem = items[0] || null;
+    const resultCode = String(header?.resultCode ?? "");
+    if (!response.ok || !["00", "0"].includes(resultCode)) {
+      return res.status(502).json({
+        ok: false,
+        resultCode,
+        message: "건축물대장 공공데이터 API 오류: " +
+          (resultCode || "HTTP " + response.status) +
+          (header?.resultMsg ? " (" + String(header.resultMsg).slice(0, 150) + ")" : "")
+      });
+    }
+    if (!items.length) {
+      return res.status(404).json({
+        ok: false,
+        message: "건축물대장 표제부 조회 결과 0건입니다. 법정동 및 지번을 확인해주세요.",
+        request: { sigunguCd, bjdongCd, platGbCd, bun, ji }
+      });
+    }
+    if (items.length !== 1 || Number(body?.totalCount || items.length) > 1) {
+      return res.status(409).json({
+        ok: false,
+        message: "같은 지번에 여러 건축물대장이 있습니다. 해당 건물 동을 확인해주세요.",
+        totalCount: body?.totalCount || items.length
+      });
+    }
+    const firstItem = items[0];
 
     return res.status(200).json({
       ok: true,
@@ -160,7 +194,7 @@ export default async function handler(req, res) {
     return res.status(500).json({
       ok: false,
       message: "건축물대장 조회 중 오류가 발생했습니다.",
-      error: error.message
+      error: error.name === "TimeoutError" ? "공공데이터 서버 응답 시간 초과" : "API 연결 실패"
     });
   }
 }
