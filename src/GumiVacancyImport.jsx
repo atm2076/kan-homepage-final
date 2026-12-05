@@ -8,8 +8,6 @@ function Stat({ label, value }) {
 }
 
 export default function GumiVacancyImport({ supabase, onReload }) {
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
   const [session, setSession] = useState(null);
   const [text, setText] = useState('');
   const [analysis, setAnalysis] = useState(null);
@@ -44,7 +42,7 @@ export default function GumiVacancyImport({ supabase, onReload }) {
 
   async function callApi(payload) {
     const token = session?.access_token;
-    if (!token) throw new Error('별도의 Supabase Auth 관리자 로그인이 필요합니다.');
+    if (!token) throw new Error('대표 관리자 세션이 만료되었습니다. 대표 관리자에서 다시 로그인해주세요.');
     const response = await fetch('/api/gumi-vacancy-import', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
@@ -57,16 +55,6 @@ export default function GumiVacancyImport({ supabase, onReload }) {
       throw error;
     }
     return result;
-  }
-
-  async function signIn(event) {
-    event.preventDefault();
-    setBusy(true);
-    setMessage('');
-    const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
-    setPassword('');
-    setBusy(false);
-    setMessage(error ? `로그인 실패: ${error.message}` : '안전한 import 관리자 로그인이 완료됐습니다.');
   }
 
   function analyze() {
@@ -217,18 +205,10 @@ export default function GumiVacancyImport({ supabase, onReload }) {
     <section className="gumi-import-page">
       <div className="gumi-import-header">
         <div><p className="section-eyebrow">GUMI VACANCY</p><h2>구미공실 가져오기</h2></div>
-        <span className={`gumi-auth-chip ${session ? 'ok' : 'warn'}`}>{session ? '서버 검증 로그인됨' : '쓰기 잠김'}</span>
+        <span className={`gumi-auth-chip ${session ? 'ok' : 'warn'}`}>{session ? '대표 관리자 통합 인증' : '쓰기 잠김'}</span>
       </div>
 
-      {!session && (
-        <form className="gumi-auth-form" onSubmit={signIn}>
-          <strong>Supabase Auth 관리자 로그인</strong>
-          <p>기존 Vite 관리자 비밀번호는 사용할 수 없습니다. 서버가 검증하는 관리자 계정이 없으면 write API는 차단됩니다.</p>
-          <input type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="관리자 이메일" required />
-          <input type="password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="관리자 비밀번호" required />
-          <button type="submit" disabled={busy}>안전한 관리자 로그인</button>
-        </form>
-      )}
+      {!session && <p className="gumi-auth-form">대표 관리자 인증 세션을 확인하고 있습니다. 세션이 만료된 경우 대표 관리자에서 다시 로그인해주세요.</p>}
 
       <div className="gumi-batch-toolbar">
         <button type="button" onClick={startBatch} disabled={!session || busy || batch?.status === 'open'}>전체 갱신 작업 시작</button>
