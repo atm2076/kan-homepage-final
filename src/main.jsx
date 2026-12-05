@@ -83,6 +83,61 @@ function matchApprovalYear(value, filter) {
 
   return true;
 }
+// Owner-defined defaults for new room rentals; editable exceptions.
+const ROOM_STANDARD_OPTIONS = ['에어컨','세탁기','냉장고','도어락','싱크대','가스레인지','인터넷','유선방송','TV','신발장','전자레인지'];
+const ROOM_EXTRA_OPTIONS = ['침대','옷장','스타일러','건조기','책상','의자'];
+const GUMI_STANDARD_LIFE = ['편의점 생활권','마트 생활권','식당 생활권','학교 생활권','병원 생활권','버스 교통 (노선 확인)','공단 출퇴근 (거리 확인)'];
+function isStandardRoomRental(category,trade) {
+  return /^(?:원룸|미니투룸|미투(?:·미니투룸)?|투룸|쓰리룸(?:\s*이상)?)(?:\s*(?:월세|전세|반전세|임대|단기임대|단기))?$/u.test(String(category||'').trim()) &&
+    /^(?:월세|전세|반전세|임대|단기임대|단기)$/u.test(String(trade||'').trim());
+}
+function isGumiUrbanAddress(address) {
+  return /(?:^|\s)구미시(?:\s|$)/u.test(String(address||'').trim()) && !/(?:읍|면|리)(?:\s|$)/u.test(String(address||'').trim());
+}
+function photoClaimUnavailable(property) {
+  const notes=[property.title,property.description,property.summary,property.legal_notice,property.photo_captions,property.photo_memo].map(v=>typeof v==='string'?v:JSON.stringify(v||'')).join('\n');
+  return getCleanPropertyPhotos(property).length===0 || /(?:예시|샘플|참고용|대표)\s*사진|사진\s*(?:은\s*)?(?:예시|샘플)|실사진\s*(?:없음|미확인)/u.test(notes);
+}
+function recoverRoomLayout(row, recovered, official) {
+  const patch={};
+  if(!isStandardRoomRental(row.category,row.trade_type)) return patch;
+  const known=v=>String(v??'').trim() && !/^(?:확인\s*필요|미확인|미입력|[-–])$/u.test(String(v).trim());
+  const type=String(row.category||'').trim();
+  const roomDefault=/^(?:원룸|미니투룸|미투)/u.test(type)?1:/^투룸/u.test(type)?2:null;
+  // Never infer three-or-more room counts, or overwrite a recorded layout.
+  if(!known(row.room_bath)) {
+    if(known(recovered.room_bath)) patch.room_bath=recovered.room_bath;
+    else if(roomDefault!==null && !known(row.rooms) && !/(?:방|욕실|화장실)\s*\d+|복층/u.test([row.description,row.summary,row.legal_notice].filter(Boolean).join('\n'))) patch.room_bath='방 '+roomDefault+' / 욕실 1';
+  }
+  const current=String(row.floor_info||'').trim();
+  if(!current.split('/').some(v=>/^(?:지하\s*)?\d+\s*층$|^(?:저층|중층|고층)$/u.test(v.trim()))) {
+    const explicit=String(recovered.floor_info||'').split('/').map(v=>v.trim()).find(v=>/^(?:지하\s*)?\d+\s*층$/u.test(v));
+    const legacy=String(row.floor||'').trim().match(/^(지하\s*)?([1-9]\d*)\s*층?$/u);
+    const actualUnit=String(row.real_unit||row.unit_number||'').trim();
+    const unit=actualUnit.match(/^([1-9])([0-9]{2})\s*호?$/u);
+    const total=String(official?.total_floor_info||row.total_floor_info||'').match(/^(?:지상|총)?\s*(\d+)\s*층/u)?.[1] || String(row.floor_count||'').match(/^\s*(\d+)\s*$/u)?.[1] || current.match(/(?:총|지상)\s*(\d+)\s*층/u)?.[1];
+    // Floor from unit numbering is accepted only when consistent with known building height.
+    const guessed=unit && Number(unit[2])>0 && total && Number(unit[1])<=Number(total)?unit[1]+'층':'';
+    const floor=explicit || (legacy?(legacy[1]||'')+legacy[2]+'층':'') || guessed;
+    if(floor && !/^지하/u.test(floor) && total && Number(floor.replace(/\D/g,''))>Number(total)) return patch;
+    if(floor) {
+      const suffix=current.split('/').map(v=>v.trim()).filter(v=>/^(?:총|지상|지하)\s*\d+\s*층$/u.test(v));
+      patch.floor_info=[floor,...suffix.filter(v=>v!==floor)].join(' / ');
+    }
+  }
+  return patch;
+}
+function roomStandardPatch(row) {
+  const patch={};
+  if (!isStandardRoomRental(row.category,row.trade_type)) return patch;
+  const opts=toTextList(row.convenience), life=toTextList(row.education), safety=toTextList(row.safety);
+  const notes=[row.description,row.legal_notice,row.summary,row.options,row.staff_memo,row.private_memo].filter(Boolean).join('\n');
+  const exception=/(?:옵션\s*(?:없음|미제공|제외|상이|별도|일부|선택)|(?:에어컨|세탁기|냉장고|도어락|전자키|싱크대|가스레인지|가스렌지|인터넷|유선방송|TV|신발장|전자레인지)[^\n,;]{0,12}(?:없음|없다|미제공|불가|별도|제외|미설치)|인덕션)/u.test(notes);
+  if(!opts.length && !exception && !toTextList(row.options).length) patch.convenience=[...ROOM_STANDARD_OPTIONS];
+  if(!life.length && isGumiUrbanAddress(row.address)) patch.education=[...GUMI_STANDARD_LIFE];
+  if(safety.includes('실사진 확인 매물') && photoClaimUnavailable(row)) patch.safety=safety.filter(v=>v!=='실사진 확인 매물');
+  return patch;
+}
 const emptyForm = {
   title: '',
   category: '원룸 월세',
@@ -130,7 +185,7 @@ badgesText: '',
   move_in: '',
   approval_date: '',
   main_use: '',
-  room_bath: '',
+  room_bath: '방 1 / 욕실 1',
   structure: '',
   floor_count: '',
   basement_floor_count: '',
@@ -170,9 +225,9 @@ badgesText: '',
   photosText: '',
   map_image: '',
   map_link: '',
-  convenienceText: '에어컨\n세탁기\n냉장고\nTV\n스타일러\n신발장\n싱크대\n도어락\n인터넷',
-  safetyText: '실사진 확인 매물\n직접 확인 후 안내\n공동현관\nCCTV',
-  educationText: '편의점 인근\n버스 이용 편리\n공단 출퇴근 동선',
+  convenienceText: ROOM_STANDARD_OPTIONS.join('\n'),
+  safetyText: '',
+  educationText: '',
   is_featured: false,
   status: 'pending'
 };
@@ -4633,7 +4688,7 @@ function AdminModal({ mode, setMode, isAdmin, setIsAdmin, onClose, properties, r
   const [ownerEmail, setOwnerEmail] = useState('');
   const [ownerLoginBusy, setOwnerLoginBusy] = useState(false);
   const [form, setForm] = useState(() => mode === 'staff'
-    ? { ...emptyForm, convenienceText: '', safetyText: '', educationText: '' }
+    ? { ...emptyForm, convenienceText: ROOM_STANDARD_OPTIONS.join('\n'), safetyText: '', educationText: '' }
     : emptyForm);
   const [bulkText, setBulkText] = useState('');
   const [editingId, setEditingId] = useState(null);
@@ -4738,6 +4793,8 @@ const [buildingLedgerSearching, setBuildingLedgerSearching] = useState(false);
   const canEditExisting = isAdminMode && isAdmin;
   const entryCategory = isStaffMode ? quickRoomType : (form.category || quickRoomType);
   const entryTrade = isStaffMode ? quickTradeType : (form.trade_type || quickTradeType);
+  const standardRoomEntry = isStandardRoomRental(entryCategory, entryTrade);
+  const standardLifeEntry = standardRoomEntry && isGumiUrbanAddress(form.address);
   const entryValues = resolveListingEntry(form, entryCategory, entryTrade);
   const entryDirectionChoice = String(entryValues.direction).match(/^(남동향|남서향|북동향|북서향|동향|서향|남향|북향)/u)?.[1] || '확인필요';
   const accessLabel = isStaffMode ? '직원용 관리자' : isAdminMode ? '대표 관리자' : '권한 선택';
@@ -4780,6 +4837,7 @@ const aiAuditRows = useMemo(() => (properties || []).map((property) => {
   if (!hasCoordinates) warning.push('지도좌표');
   if (photoCount === 0) warning.push('사진');
   else if (photoCount < 3) warning.push('사진 3장 미만');
+  if(toTextList(property.safety).includes('실사진 확인 매물') && photoClaimUnavailable(property)) warning.push('실사진 표시 확인');
   for (const field of publicLegalDisclosures(property).missing) {
     if (!critical.includes(field)) critical.push(field);
   }
@@ -5246,10 +5304,7 @@ const ledgerPreviewItems = [
 
 async function chooseMode(nextMode) {
   if(nextMode==='staff' && isSupabaseReady) {const {error}=await supabase.auth.signOut({scope:'local'});if(error){setStatus('대표 세션 종료 실패. 다시 시도해주세요.');return;}}
-  // Staff's new listing begins with no unverified options selected.
-  if (nextMode === 'staff' && !editingId) {
-    setLatestForm((prev) => ({ ...prev, convenienceText: '', safetyText: '', educationText: '' }));
-  }
+  // Preserve explicit option selections when switching modes.
   setMode(nextMode);
   setIsAdmin(false);
   setPassword('');
@@ -5423,7 +5478,26 @@ setStaffProperties(data || []);
 
   function setLatestForm(updater) {
     const base = latestFormRef.current || form;
-    const next = typeof updater === 'function' ? updater(base) : updater;
+    let next = typeof updater === 'function' ? updater(base) : updater;
+    if (!editingId && typeof updater === 'function') {
+      const oldRoom=isStandardRoomRental(base.category,base.trade_type), newRoom=isStandardRoomRental(next.category,next.trade_type);
+      if(base.category!==next.category || base.trade_type!==next.trade_type) {
+        const oldType=String(base.category||'').trim(), newType=String(next.category||'').trim();
+        const layout=type=>/^(?:원룸|미니투룸|미투)/u.test(type)?'방 1 / 욕실 1':/^투룸/u.test(type)?'방 2 / 욕실 1':'';
+        const previous=layout(oldType), desired=newRoom?layout(newType):'';
+        if(!next.room_bath || (oldRoom && next.room_bath===previous)) next={...next,room_bath:desired};
+      }
+      if(oldRoom!==newRoom) {
+        const current=linesToArray(next.convenienceText);
+        next={...next,convenienceText:(newRoom?[...new Set([...current,...ROOM_STANDARD_OPTIONS])]:current.filter(v=>!ROOM_STANDARD_OPTIONS.includes(v))).join('\n')};
+      }
+      const oldLife=oldRoom&&isGumiUrbanAddress(base.address), newLife=newRoom&&isGumiUrbanAddress(next.address);
+      if(oldLife!==newLife) {
+        const current=linesToArray(next.educationText);
+        next={...next,educationText:(newLife?[...new Set([...current,...GUMI_STANDARD_LIFE])]:current.filter(v=>!GUMI_STANDARD_LIFE.includes(v))).join('\n')};
+      }
+    }
+    if(linesToArray(next.safetyText).includes('실사진 확인 매물') && photoClaimUnavailable(next)) next={...next,safetyText:linesToArray(next.safetyText).filter(v=>v!=='실사진 확인 매물').join('\n')};
     latestFormRef.current = next;
     setForm(next);
   }
@@ -5442,9 +5516,9 @@ setStaffProperties(data || []);
     setLatestForm(prev => ({...prev, area: current.area, direction: formatListingDirection(current.direction, entryCategory, source.main_use)}));
     setStatus('면적·방향 확인 완료. 매물 저장 버튼을 눌러 홈페이지에 반영하세요.');
   }
-  async function repairRecordedRentalFacts() {
+  async function repairRecordedRentalFacts(optionsOnly = false) {
     if (!canEditExisting || !isSupabaseReady || rentalRepairBusy) return;
-    if (!window.confirm('전체 임대 매물의 기존 기록과 공식 건축물대장을 조회하여 누락된 정보만 복구합니다. 기존 입력값·공개 상태는 유지합니다. 주소별 조회로 시간이 걸릴 수 있습니다. 실행하시겠습니까?')) return;
+    if (!window.confirm(optionsOnly ? '비어 있는 원투쓰리룸 옵션·구미 도시 생활권에 사무소 기본 기준을 적용합니다. 기존 선택 및 예외는 유지하고 실사진 없는 매물의 실사진 확인 표시를 제거합니다. 실행하시겠습니까?' : '기존 기록과 공식 건축물대장으로 누락정보를 복구합니다. 빈 기본 옵션·방/욕실 정보도 적용합니다. 기존 입력값·공개 상태는 유지합니다. 실행하시겠습니까?')) return;
     rentalRepairStop.current = false;
     setRentalRepairBusy(true);
     setRentalRepairReport(null);
@@ -5497,7 +5571,8 @@ setStaffProperties(data || []);
       };
     }
     function buildPatch(row, recovered, official) {
-      const patch = {};
+      const patch = {...roomStandardPatch(row), ...recoverRoomLayout(row,recovered,official)};
+      if(optionsOnly)return patch;
       const copyMissing = (field,value) => { if (missing(row[field]) && known(value)) patch[field]=value; };
       // Only the same listing's explicit records may supply unit-specific facts.
       const area=normalizeRecordedArea(recovered);
@@ -5518,14 +5593,14 @@ setStaffProperties(data || []);
     const publishProgress = () => setRentalRepairProgress('처리 '+processed+'/'+rentals.length+'건 · 복구 '+repaired+'건 · 대장 조회 성공 '+ledgerSuccess+'개 주소 · 저장 실패 '+failures.length+'건');
     try {
       const pageSize=500;
-      const columns='id,listing_number,title,category,trade_type,address,area,direction,main_use,approval_date,parking,room_bath,floor_info,total_floor_info,floor_count,move_in,maintenance_fee,maintenance_includes,legal_notice,description,summary,deposit,rent,sale_price,land_area,owner_unit,rooms,updated_at';
+      const columns='id,listing_number,title,category,trade_type,address,area,direction,main_use,approval_date,parking,room_bath,floor_info,total_floor_info,floor_count,move_in,maintenance_fee,maintenance_includes,legal_notice,description,summary,deposit,rent,sale_price,land_area,owner_unit,rooms,updated_at,convenience,education,safety,photos,photo_captions,photo_memo,options,staff_memo,private_memo,floor,real_unit,unit_number';
       for (let offset=0;;offset+=pageSize) {
         const {data,error}=await supabase.from('properties').select(columns).order('id',{ascending:true}).range(offset,offset+pageSize-1);
         if(error) throw error;
         rows.push(...(data||[]));
         if(!data||data.length<pageSize)break;
       }
-      rentals=rows.filter(row=>/월세|전세|임대|단기|반전세/u.test(String(row.trade_type||row.category||''))&&!/매매/u.test(String(row.trade_type||'')));
+      rentals=rows.filter(row=>/월세|전세|임대|단기|반전세/u.test(String(row.trade_type||row.category||''))&&!/매매/u.test(String(row.trade_type||'')) && (!optionsOnly||isStandardRoomRental(row.category,row.trade_type)));
       const byAddress=new Map();
       for(const row of rentals) {
         const key=normAddress(row.address)||'no-address:'+row.id;
@@ -5538,7 +5613,7 @@ setStaffProperties(data || []);
         while(!rentalRepairStop.current && groupIndex<groups.length) {
           const group=groups[groupIndex++];
           const recovered=group.map(recoverRentalFacts);
-          const needsLedger=recovered.some(row=>officialFields.some(field=>missing(row[field])) && !isLandListing(row));
+          const needsLedger=!optionsOnly && recovered.some(row=>officialFields.some(field=>missing(row[field])) && !isLandListing(row));
           let official=null, reason='';
           if(needsLedger) {
             if(apiFailures>=5) { reason='연속 API 장애: 재실행하여 건축물대장 조회 필요'; }
@@ -5565,7 +5640,10 @@ setStaffProperties(data || []);
                 actual=data[0]; repaired++; changedFields+=Object.keys(patch).length;
               } catch(error) { failures.push({number:row.listing_number||row.id,reason:error?.message||'저장 실패'}); }
             }
-            const gaps=[...publicLegalDisclosures(actual).missing];
+            const gaps=optionsOnly?[]:[...publicLegalDisclosures(actual).missing];
+            if(optionsOnly && !toTextList(actual.convenience).length) gaps.push('옵션 예외 또는 실제 확인 필요');
+            if(optionsOnly) for(const label of publicLegalDisclosures(actual).missing.filter(v=>['해당 층','방 수','욕실 수'].includes(v))) gaps.push(label);
+            if(optionsOnly && toTextList(actual.safety).includes('실사진 확인 매물') && photoClaimUnavailable(actual)) gaps.push('실사진 표시 수정 필요');
             const existingFloor=String(actual.floor_count||'').trim().match(/^(?:지상\s*)?(\d+)\s*층?$/u)?.[1] ||
               String(actual.floor_info||'').match(/(?:총|지상)\s*(\d+)\s*층/u)?.[1] ||
               String(actual.total_floor_info||'').match(/^(?:총|지상)?\s*(\d+)\s*층/u)?.[1];
@@ -6150,7 +6228,7 @@ setEntryMode(isStaffMode ? 'simple' : 'detail');
     const nextForm = {
       ...emptyForm,
       status: 'published',
-      ...(isStaffMode ? { convenienceText: '', safetyText: '', educationText: '' } : {})
+      ...(isStaffMode ? { convenienceText: ROOM_STANDARD_OPTIONS.join('\n'), safetyText: '', educationText: '' } : {})
     };
     setEditingId(null);
     latestFormRef.current = nextForm;
@@ -8165,6 +8243,8 @@ if (isStaffMode && currentStaff?.code) {
       label="옵션/편의"
       value={form.convenienceText}
       options={OPTION_PRESETS.convenienceText}
+      standardOptions={standardRoomEntry ? ROOM_STANDARD_OPTIONS : []}
+      extraOptions={standardRoomEntry ? ROOM_EXTRA_OPTIONS : null}
       onChange={(v) => updateField('convenienceText', v)}
       placeholder="예: 건조기, 공기청정기"
     />
@@ -8174,7 +8254,7 @@ if (isStaffMode && currentStaff?.code) {
     <SelectableOptionGroup
       label="안전시설"
       value={form.safetyText}
-      options={OPTION_PRESETS.safetyText}
+      options={OPTION_PRESETS.safetyText.filter(v=>v!=='실사진 확인 매물'||!photoClaimUnavailable(form))}
       onChange={(v) => updateField('safetyText', v)}
       placeholder="예: 보안등, 관리실"
     />
@@ -8185,6 +8265,7 @@ if (isStaffMode && currentStaff?.code) {
       label="생활권"
       value={form.educationText}
       options={OPTION_PRESETS.educationText}
+      standardOptions={standardLifeEntry ? GUMI_STANDARD_LIFE : []}
       onChange={(v) => updateField('educationText', v)}
       placeholder="예: 역세권, 산책로 인근"
     />
@@ -8402,13 +8483,15 @@ if (isStaffMode && currentStaff?.code) {
                   label="옵션/편의"
                   value={form.convenienceText}
                   options={OPTION_PRESETS.convenienceText}
+      standardOptions={standardRoomEntry ? ROOM_STANDARD_OPTIONS : []}
+      extraOptions={standardRoomEntry ? ROOM_EXTRA_OPTIONS : null}
                   onChange={(v) => updateField('convenienceText', v)}
                   placeholder="예: 건조기, 공기청정기"
                 />
                 <SelectableOptionGroup
                   label="안전시설"
                   value={form.safetyText}
-                  options={OPTION_PRESETS.safetyText}
+                  options={OPTION_PRESETS.safetyText.filter(v=>v!=='실사진 확인 매물'||!photoClaimUnavailable(form))}
                   onChange={(v) => updateField('safetyText', v)}
                   placeholder="예: 보안등, 관리실"
                 />
@@ -8416,6 +8499,7 @@ if (isStaffMode && currentStaff?.code) {
                   label="생활권"
                   value={form.educationText}
                   options={OPTION_PRESETS.educationText}
+      standardOptions={standardLifeEntry ? GUMI_STANDARD_LIFE : []}
                   onChange={(v) => updateField('educationText', v)}
                   placeholder="예: 역세권, 산책로 인근"
                 />
@@ -8432,6 +8516,8 @@ if (isStaffMode && currentStaff?.code) {
       label="옵션"
       value={form.convenienceText}
       options={OPTION_PRESETS.convenienceText}
+      standardOptions={standardRoomEntry ? ROOM_STANDARD_OPTIONS : []}
+      extraOptions={standardRoomEntry ? ROOM_EXTRA_OPTIONS : null}
       onChange={(v) => updateField('convenienceText', v)}
       placeholder="예: 건조기, 공기청정기"
     />
@@ -8919,7 +9005,9 @@ if (isStaffMode && currentStaff?.code) {
                   <div>
                     <h4>AI 매물 자동점검</h4>
                     <p className="muted">법정 표시사항 누락과 일반 품질(사진·지도·요약)을 구분하여 점검합니다.</p>
-                    <button type="button" className="primary-btn" disabled={rentalRepairBusy} onClick={repairRecordedRentalFacts}>{rentalRepairBusy ? '전체 임대 매물 복구 중' : '전체 임대 매물 일괄 복구 (건축물대장 포함)'}</button>
+                    <button type="button" className="primary-btn" disabled={rentalRepairBusy} onClick={()=>repairRecordedRentalFacts(false)}>{rentalRepairBusy ? '전체 임대 매물 복구 중' : '전체 임대 매물 일괄 복구 (건축물대장 포함)'}</button>
+                    <button type="button" className="small-btn" disabled={rentalRepairBusy} onClick={()=>repairRecordedRentalFacts(true)}>기본 옵션·생활권·방/욕실·해당 층 일괄 적용</button>
+                    <p className="muted">기본 옵션과 방·욕실 수는 사무소 기준으로 빈 기록에만 적용합니다. 해당 층은 기존 층 기록 또는 총층수와 일치하는 일반 호실 기록으로 복구합니다. 추가 옵션과 실사진·안전시설은 직접 확인합니다.</p>
                     <p className="muted">공식 건축물대장으로 주용도·사용승인일·총층수·주차대수를 보완하고, 호실별 정보는 동일 매물의 기존 기록에서만 복구합니다. 기존 값과 공개 상태는 유지합니다.</p>
                     {rentalRepairBusy && <><p role="status">{rentalRepairProgress}</p><button type="button" className="small-btn" onClick={()=>{rentalRepairStop.current=true;setRentalRepairProgress('현재 주소 처리 후 중단합니다…');}}>중단</button></>}
                     {rentalRepairReport && <div><strong>전체 {rentalRepairReport.total}건 / 처리 {rentalRepairReport.processed}건 / 대장 조회 성공 {rentalRepairReport.ledgerSuccess}개 주소 / 복구 {rentalRepairReport.repaired}건 ({rentalRepairReport.changedFields}항목) / 실제 확인 필요 {rentalRepairReport.unresolved.length}건 / 저장 실패 {rentalRepairReport.failures.length}건</strong>{rentalRepairReport.stopped && <p>일부 매물 미처리: 버튼을 다시 실행하면 누락 항목부터 재점검합니다.</p>}{rentalRepairReport.apiFailures>=5 && <p>건축물대장 연속 조회 실패: 기존 기록 복구만 계속했습니다. API 정상화 후 재실행하세요.</p>}{rentalRepairReport.unresolved.length>0 && <details><summary>실제 확인 필요 매물 전체 보기</summary>{rentalRepairReport.unresolved.map(row=><p key={row.number}>#{row.number} {row.address} — {row.missing.join(', ')}{row.reason ? ' ('+row.reason+')' : ''}</p>)}</details>}{rentalRepairReport.failures.length>0 && <details open><summary>저장 실패 내역</summary>{rentalRepairReport.failures.map((row,i)=><p key={i}>#{row.number} {row.reason}</p>)}</details>}</div>}
@@ -14068,7 +14156,7 @@ function TextArea({ label, value, onChange, rows = 3, placeholder = '' }) {
   );
 }
 
-function SelectableOptionGroup({ label, value, options, onChange, placeholder = '직접 추가 입력' }) {
+function SelectableOptionGroup({ label, value, options, onChange, placeholder = '직접 추가 입력', standardOptions = [], extraOptions = null }) {
   const [customValue, setCustomValue] = useState('');
   const selected = linesToArray(value);
 
@@ -14080,7 +14168,7 @@ function SelectableOptionGroup({ label, value, options, onChange, placeholder = 
     if (selected.includes(option)) {
       setSelected(selected.filter((item) => item !== option));
     } else {
-      setSelected([...selected, option]);
+      setSelected([...selected.filter(v=> !(option==='가스레인지' && v==='인덕션') && !(option==='인덕션' && /가스레인지|가스렌지/.test(v))), option]);
     }
   }
 
@@ -14098,7 +14186,11 @@ function SelectableOptionGroup({ label, value, options, onChange, placeholder = 
         <span>{selected.length}개 선택</span>
       </div>
       <div className="option-button-grid">
-        {options.map((option) => (
+        {standardOptions.length>0 && <div style={{gridColumn:'1/-1'}}><strong>기본 항목</strong> <span>신규 등록 자동 선택 · 예외만 변경</span></div>}
+        {standardOptions.map(option=><button key={'base-'+option} type="button" className={selected.includes(option)?'selected':''} aria-pressed={selected.includes(option)} onClick={()=>toggleOption(option)}>{selected.includes(option)?'✓ ':''}{option}</button>)}
+        {extraOptions && <button type="button" className={selected.includes('인덕션')?'selected':''} onClick={()=>toggleOption('인덕션')}>인덕션 (가스레인지 대체)</button>}
+        {standardOptions.length>0 && <div style={{gridColumn:'1/-1'}}><strong>직접 선택할 추가 항목</strong></div>}
+        {(extraOptions||options.filter(v=>!standardOptions.includes(v))).map((option) => (
           <button
             key={option}
             type="button"
