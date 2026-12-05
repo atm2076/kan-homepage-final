@@ -127,6 +127,9 @@ export default async function handler(req, res) {
   const action = String(body.action || '');
 
   try {
+    if (action === 'check_admin_session') {
+      return send(res, 200, {ok:true, authorized:true});
+    }
     if (action === 'create_batch') {
       const { data, error } = await service.rpc('gumi_create_import_batch', { p_user_id: auth.user.id });
       if (error) throw error;
