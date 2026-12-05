@@ -6854,6 +6854,10 @@ async function deleteDuplicateProperty(property) {
     if (forceDuplicateSave) setDuplicateWarning(null);
 
     const sourceForm = latestFormRef.current || form;
+    if (editingId && !canEditExisting && !(isStaffMode && isAdmin && currentStaff?.code && String(sourceForm.staff_code || '') === String(currentStaff.code))) {
+      setStatus('이 매물을 수정할 권한이 없습니다.');
+      return;
+    }
     const maintenanceAmount = normalizeManwon(sourceForm.maintenance_fee);
     const maintenanceItems = linesToArray(maintenanceItemsText);
     const maintenanceItemSuffix = maintenanceItems.length ? ` (포함 항목: ${maintenanceItems.join(', ')})` : '';
@@ -6893,7 +6897,7 @@ async function deleteDuplicateProperty(property) {
     const staffStatusValue = isStaffMode ? 'pending' : (POST_STATUS_OPTIONS.find((item) => item.label === postStatusLabel)?.value || 'pending');
     const finalCategory = isStaffMode ? quickRoomType : (sourceForm.category || quickRoomType);
     const finalTradeType = isStaffMode ? quickTradeType : (sourceForm.trade_type || quickTradeType);
-    const finalRoomBath = isStaffMode ? (roomBathText || ROOM_BATH_DEFAULTS[finalCategory] || '') : (form.room_bath || ROOM_BATH_DEFAULTS[finalCategory] || '');
+    const finalRoomBath = isStaffMode ? (quickRoomCount !== '' && quickBathCount !== '' ? writeAdminRoomCounts(sourceForm.room_bath, quickRoomCount, quickBathCount) : sourceForm.room_bath || '') : sourceForm.room_bath || '';
     const staffTitle = [
       quickTitleKeyword,
       finalCategory,
@@ -6910,7 +6914,9 @@ async function deleteDuplicateProperty(property) {
           trade_type: finalTradeType,
           room_bath: finalRoomBath,
           maintenance_fee: maintenanceText,
-          floor_info: storedFloorInfo || form.floor_info,
+          floor_info: storedFloorInfo || sourceForm.floor_info,
+          floor_count: quickTotalFloor || sourceForm.floor_count,
+          total_floor_info: quickTotalFloor && quickTotalFloor !== String(sourceForm.floor_count || '') ? `지상 ${quickTotalFloor}층${sourceForm.basement_floor_count && sourceForm.basement_floor_count !== '0' ? ' / 지하 ' + sourceForm.basement_floor_count + '층' : ''}` : sourceForm.total_floor_info,
           real_unit: quickUnit || form.real_unit,
           convenienceText: [...new Set([...linesToArray(form.convenienceText), ...maintenanceItems, heatingChoice !== '확인필요' ? `난방: ${heatingChoice}` : ''])].join('\n'),
           maintenance_includes: form.maintenance_includes || maintenanceItems.join('\n'),
@@ -7084,10 +7090,14 @@ const request = editingId && canEditExisting
       setStatus(`저장 실패: ${error.message}`);
       return;
     }
-    if (editingId && canEditExisting) {
-      const {data: saved, error: readError} = await supabase.from('properties').select('id,area,direction').eq('id',editingId).maybeSingle();
-      if (readError || !saved || String(saved.area || '').trim() !== String(payload.area || '').trim() || String(saved.direction || '').trim() !== String(payload.direction || '').trim()) {
-        setStatus('저장된 면적·방향을 확인하지 못했습니다. 실제 저장 여부를 다시 확인하세요.');
+    if (editingId) {
+      const fields = ['title','category','trade_type','address','area','direction','room_bath','parking','move_in','approval_date','main_use','floor_info','floor_count','total_floor_info','maintenance_fee','maintenance_includes','sale_price','deposit','rent','description','legal_notice','status','land_area','building_area','total_area'];
+      let read = supabase.from('properties').select(['id', ...fields].join(',')).eq('id', editingId);
+      if (isStaffMode) read = read.eq('staff_code', currentStaff.code);
+      const {data: saved, error: readError} = await read.maybeSingle();
+      const mismatch = saved ? fields.filter(key => String(saved[key] ?? '').trim() !== String(payload[key] ?? '').trim()) : [];
+      if (readError || !saved || mismatch.length) {
+        setStatus('수정 저장을 확인하지 못했습니다. ' + (mismatch.length ? '불일치: ' + mismatch.join(', ') : '권한 또는 저장 상태를 확인하세요.'));
         return;
       }
     }
@@ -7103,7 +7113,7 @@ const request = editingId && canEditExisting
         ...prev
       ]);
     }
-    const successMessage = isStaffMode ? '임시저장 완료되었습니다. 대표 검수 후 홈페이지에 노출됩니다.' : (editingId ? '수정 완료되었습니다.' : '등록 완료되었습니다.');
+    const successMessage = isStaffMode ? (editingId ? '수정 저장 및 확인 완료. 대표 재검수 후 공개됩니다.' : '임시저장 완료되었습니다. 대표 검수 후 홈페이지에 노출됩니다.') : (editingId ? '수정 완료되었습니다.' : '등록 완료되었습니다.');
     resetForm();
     await reload();
     setStatus(successMessage);
@@ -7903,6 +7913,12 @@ if (isStaffMode && currentStaff?.code) {
 
     {(isAdminMode || isStaffMode) && <div className="two-cols"><Field label="전용면적(㎡, 실제 확인값)" value={form.area ?? ''} onChange={(v) => updateField("area", v)} placeholder={entryValues.proposedArea || "실제 면적"} /><Field label="건축물대장상 용도" value={form.main_use} onChange={(v) => updateField("main_use", v)} placeholder="예: 다가구주택" /></div>}
     <Field label="관리비 세부내역 (확인 후 입력)" value={form.maintenance_includes || ""} onChange={(v) => updateField("maintenance_includes", v)} placeholder="임대인 세부내역 미제공 또는 항목별 실제 금액" />
+    {isStaffMode && <div className="two-cols">
+      <Field label="제목" value={form.title} onChange={(v) => updateField('title', v)} placeholder="매물 제목" />
+      <Field label="사용승인일" value={form.approval_date} onChange={(v) => updateField('approval_date', v)} placeholder="예: 2015년 4월 1일" />
+      <Field label="방향 (실제 방향 및 기준)" value={form.direction ?? ''} onChange={(v) => updateField('direction', v)} placeholder="예: 남동향 / 거실 기준" />
+      <Field label="건물명" value={form.building_name} onChange={(v) => updateField('building_name', v)} />
+    </div>}
     <section className="quick-field-section">
       <h4>7. 층 / 호수</h4>
       <div className="three-cols">
