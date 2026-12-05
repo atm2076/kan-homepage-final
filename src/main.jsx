@@ -5506,6 +5506,12 @@ setStaffProperties(data || []);
       for (const field of ['maintenance_fee','maintenance_includes','main_use','approval_date','move_in','parking','room_bath','floor_info','total_floor_info']) copyMissing(field,recovered[field]);
       // Do not overwrite existing information or use whole-building area for a room.
       for (const field of officialFields) if (!known(patch[field])) copyMissing(field,official?.[field]);
+      const existingFloor = String(row.floor_count||'').trim().match(/^(?:지상\s*)?(\d+)\s*층?$/u)?.[1] ||
+        String(row.floor_info||'').match(/(?:총|지상)\s*(\d+)\s*층/u)?.[1];
+      const newFloor = String(patch.total_floor_info||'').match(/^(?:총|지상)?\s*(\d+)\s*층/u)?.[1];
+      if(existingFloor && newFloor && Number(existingFloor)!==Number(newFloor)) {
+        delete patch.total_floor_info;
+      }
       return patch;
     }
     const publishProgress = () => setRentalRepairProgress('처리 '+processed+'/'+rentals.length+'건 · 복구 '+repaired+'건 · 대장 조회 성공 '+ledgerSuccess+'개 주소 · 저장 실패 '+failures.length+'건');
@@ -5558,7 +5564,12 @@ setStaffProperties(data || []);
                 actual=data[0]; repaired++; changedFields+=Object.keys(patch).length;
               } catch(error) { failures.push({number:row.listing_number||row.id,reason:error?.message||'저장 실패'}); }
             }
-            const gaps=publicLegalDisclosures(actual).missing;
+            const gaps=[...publicLegalDisclosures(actual).missing];
+            const existingFloor=String(actual.floor_count||'').trim().match(/^(?:지상\s*)?(\d+)\s*층?$/u)?.[1] ||
+              String(actual.floor_info||'').match(/(?:총|지상)\s*(\d+)\s*층/u)?.[1] ||
+              String(actual.total_floor_info||'').match(/^(?:총|지상)?\s*(\d+)\s*층/u)?.[1];
+            const ledgerFloor=String(official?.total_floor_info||'').match(/^지상\s*(\d+)\s*층/u)?.[1];
+            if(existingFloor && ledgerFloor && Number(existingFloor)!==Number(ledgerFloor)) gaps.push('기존 총층수와 건축물대장 불일치');
             if(gaps.length)unresolved.push({number:row.listing_number||row.id,address:row.address,missing:gaps,reason});
             processed++;
             if(processed%10===0)publishProgress();
