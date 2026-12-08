@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 import { parseGemiWorkbook } from '../lib/gemiWorkbook.js';
+import { parseDongjinWorkbook } from '../lib/dongjinWorkbook.js';
 
 const MAX_CHUNK_RECORDS = 1000;
 const MAX_REQUEST_BYTES = 2_500_000;
@@ -158,28 +159,32 @@ export default async function handler(req, res) {
       return send(res, 200, {ok:true, authorized:true});
     }
     if (action === 'gemi_xlsx_preview' || action === 'gemi_xlsx_save') {
+      const provider=body.provider||'gemi';
+      if(!['gemi','dongjin'].includes(provider))return send(res,400,{ok:false,error:'업체 확인 필요'});
       const input=body.base64;
       const documentDate=String(body.documentDate||'');
       if(body.authorized!==true||typeof input!=='string'||input.length>2_000_000||!/^[A-Za-z0-9+/]+={0,2}$/u.test(input)||!/^20\d{2}-\d{2}-\d{2}$/u.test(documentDate))
         return send(res,400,{ok:false,error:'자료 사용 권한, 파일 및 날짜를 확인해주세요.'});
       let parsed;
-      try{parsed=parseGemiWorkbook(Buffer.from(input,'base64'));}catch{return send(res,422,{ok:false,error:'개미 공실표 형식 또는 파일 오류. 기존 자료는 유지됩니다.'});}
+      try{parsed=(provider==='dongjin'?parseDongjinWorkbook:parseGemiWorkbook)(Buffer.from(input,'base64'));}catch{return send(res,422,{ok:false,error:'공실표 형식 또는 파일 오류. 기존 자료는 유지됩니다.'});}
       const summary={rawCount:parsed.rawCount,duplicates:parsed.duplicates,count:parsed.rows.length,sheetCounts:parsed.sheetCounts};
       if(action==='gemi_xlsx_preview')return send(res,200,{ok:true,...summary});
-      const id='gemi-xlsx';
+      const id=provider==='dongjin'?'dongjin-xls':'gemi-xlsx';
       const {data:old,error:readError}=await service.from('khan_vacancy_snapshots').select('rows,last_attempt_at,source_document_date').eq('provider_id',id).maybeSingle();
       if(readError)throw readError;
       if(old?.source_document_date&&documentDate<old.source_document_date)return send(res,409,{ok:false,error:'기존 자료보다 오래된 파일입니다.'});
       if(old?.rows?.length&&parsed.rows.length<old.rows.length*0.85)return send(res,409,{ok:false,error:'자료 건수가 15% 이상 감소했습니다. 기존 자료를 유지합니다.'});
       const now=new Date().toISOString();
-      const data={provider_id:id,provider_name:'개미주택관리',rows:parsed.rows,source_document_date:documentDate,last_success_at:now,last_attempt_at:now,last_error:null};
+      const data={provider_id:id,provider_name:provider==='dongjin'?'동진주택관리':'개미주택관리',rows:parsed.rows,source_document_date:documentDate,last_success_at:now,last_attempt_at:now,last_error:null};
       const write=old?service.from('khan_vacancy_snapshots').update(data).eq('provider_id',id).eq('last_attempt_at',old.last_attempt_at):service.from('khan_vacancy_snapshots').insert(data);
       const saved=await write.select('provider_id');
       if(saved.error||!saved.data?.length)return send(res,409,{ok:false,error:'저장 실패 또는 다른 갱신 작업 진행 중. 기존 자료를 확인해주세요.'});
       return send(res,200,{ok:true,...summary});
     }
     if (action === 'gemi_xlsx_list') {
-      const {data,error}=await service.from('khan_vacancy_snapshots').select('rows,last_success_at,source_document_date').eq('provider_id','gemi-xlsx').maybeSingle();
+      const provider=body.provider||'gemi';
+      if(!['gemi','dongjin'].includes(provider))return send(res,400,{ok:false,error:'업체 확인 필요'});
+      const {data,error}=await service.from('khan_vacancy_snapshots').select('rows,last_success_at,source_document_date').eq('provider_id',provider==='dongjin'?'dongjin-xls':'gemi-xlsx').maybeSingle();
       if(error)throw error;
       const text=String(body.keyword||'').trim().slice(0,100);
       const region=String(body.region||'').trim().slice(0,50);
