@@ -133,6 +133,7 @@ export default async function handler(req, res) {
     if (action === 'search_vacancies') {
       // This is a read-only owner operation. Source availability is not a physical vacancy confirmation.
       const address = String(body.address ?? '').trim().replace(/^(?:경상북도|경북)\s*/u, '').replace(/^구미시\s*/u, '').trim();
+      const building = String(body.building ?? '').trim();
       const type = String(body.type ?? '');
       const state = String(body.state ?? 'active');
       const sorts = { recent: ['last_seen_at', false], rent: ['rent_amount', true], deposit: ['deposit_amount', true] };
@@ -142,6 +143,7 @@ export default async function handler(req, res) {
       const maxDeposit = body.maxDeposit === '' || body.maxDeposit == null ? null : Number(body.maxDeposit);
       const allowedMoney = value => value === null || (Number.isFinite(value) && value >= 0 && value <= 100000000);
       if (address.length > 100 || !/^[\p{L}\p{N}\s-]*$/u.test(address)
+        || building.length > 100 || !/^[\p{L}\p{N}\s()-]*$/u.test(building)
         || !['', '원룸', '미니투룸', '투룸', '주인세대'].includes(type)
         || !['active','missing','unavailable','expired','all'].includes(state)
         || !Object.hasOwn(sorts, sort) || !Number.isInteger(page) || page < 0 || page > 1000
@@ -150,10 +152,11 @@ export default async function handler(req, res) {
       }
       const pageSize = 40;
       let query = service.from('property_sources')
-        .select('id,property_id,source_type,normalized_address,normalized_unit,source_property_type,deposit_amount,rent_amount,management_fee_amount,source_status,source_registered_at,last_seen_at,properties!inner(id,listing_number,address,real_unit,availability_status,status,review_state)', {count:'exact'})
+        .select('id,property_id,source_type,normalized_address,normalized_unit,source_property_type,deposit_amount,rent_amount,management_fee_amount,source_status,source_registered_at,last_seen_at,properties!inner(id,listing_number,address,building_name,real_unit,availability_status,status,review_state)', {count:'exact'})
         .eq('source_type','gumi_vacancy');
       if (state !== 'all') query = query.eq('source_status', state);
       if (address) query = query.ilike('normalized_address', '%' + address + '%');
+      if (building) query = query.ilike('properties.building_name','%' + building + '%');
       if (type) query = query.eq('source_property_type',type);
       if (maxRent !== null) query = query.lte('rent_amount',maxRent);
       if (maxDeposit !== null) query = query.lte('deposit_amount',maxDeposit);
