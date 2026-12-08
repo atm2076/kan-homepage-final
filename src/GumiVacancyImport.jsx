@@ -7,6 +7,73 @@ function Stat({ label, value }) {
   return <div className="gumi-import-stat"><span>{label}</span><strong>{value ?? 0}</strong></div>;
 }
 
+const vacancyDefaults = {address:'',type:'',maxDeposit:'',maxRent:'',state:'active',sort:'recent'};
+const sourceLabels = {active:'자료에 있음 · 공실 재확인',missing:'원본에서 누락',unavailable:'이용 불가',expired:'자료 만료'};
+const dateLabel = value => value ? new Date(value).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'}) : '미확인';
+const moneyLabel = value => value == null || value === '' ? '미확인' : Number(value).toLocaleString('ko-KR')+'만';
+
+function VacancySearch({ callApi, enabled }) {
+  const [filters,setFilters]=useState(vacancyDefaults);
+  const [submitted,setSubmitted]=useState(null);
+  const [result,setResult]=useState(null);
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState('');
+  async function search(next,page=0) {
+    setBusy(true);setError('');setResult(null);
+    try {
+      const data=await callApi({action:'search_vacancies',...next,page});
+      setResult(data);setSubmitted({...next});
+    } catch(e) {setError(e?.message||'공실 조회에 실패했습니다.');}
+    finally {setBusy(false);}
+  }
+  const field=(key,value)=>setFilters(prev=>({...prev,[key]:value}));
+  const fieldStyle={display:'grid',gap:4,minWidth:0};
+  const inputStyle={width:'100%',boxSizing:'border-box',minHeight:42,padding:8,border:'1px solid #b9c2cd',borderRadius:8,background:'white',color:'#17233a'};
+  return <section className="gumi-finalize-panel" aria-label="칸 공실 검색">
+    <h3>칸 공실 조회</h3>
+    <p>기존 구미공실에서 가져온 자료를 주소와 임대조건으로 검색합니다. 원본에 있는 매물도 실제 입주 가능 여부는 담당자 확인이 필요합니다.</p>
+    <form onSubmit={e=>{e.preventDefault();search(filters);}}>
+      <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,145px),1fr))',gap:10}}>
+        <label style={fieldStyle}>주소 / 동<input style={inputStyle} value={filters.address} onChange={e=>field('address',e.target.value)} maxLength={100} placeholder="인의동, 진평동 등"/></label>
+        <label style={fieldStyle}>방 종류<select style={inputStyle} value={filters.type} onChange={e=>field('type',e.target.value)}>{['','원룸','미니투룸','투룸','주인세대'].map(v=><option key={v} value={v}>{v||'전체'}</option>)}</select></label>
+        <label style={fieldStyle}>보증금 이하 (만원)<input style={inputStyle} type="number" min="0" step="any" inputMode="decimal" value={filters.maxDeposit} onChange={e=>field('maxDeposit',e.target.value)} placeholder="예: 500"/></label>
+        <label style={fieldStyle}>월세 이하 (만원)<input style={inputStyle} type="number" min="0" step="any" inputMode="decimal" value={filters.maxRent} onChange={e=>field('maxRent',e.target.value)} placeholder="예: 35"/></label>
+        <label style={fieldStyle}>자료 상태<select style={inputStyle} value={filters.state} onChange={e=>field('state',e.target.value)}>{[['active','원본에 있음'],['all','전체'],['missing','원본 누락'],['unavailable','이용 불가'],['expired','만료']].map(([v,t])=><option key={v} value={v}>{t}</option>)}</select></label>
+        <label style={fieldStyle}>정렬<select style={inputStyle} value={filters.sort} onChange={e=>field('sort',e.target.value)}><option value="recent">최근 확인자료</option><option value="rent">월세 낮은 순</option><option value="deposit">보증금 낮은 순</option></select></label>
+      </div>
+      <div className="gumi-import-actions" style={{marginTop:12}}>
+        <button type="submit" disabled={!enabled||busy}>{busy?'조회 중…':'공실 검색'}</button>
+        <button type="button" disabled={!enabled||busy} onClick={()=>{setFilters({...vacancyDefaults});search(vacancyDefaults);}}>전체 조회 / 초기화</button>
+      </div>
+    </form>
+    {error&&<p role="alert">{error}</p>}
+    {busy&&<p role="status">공실자료를 확인 중입니다.</p>}
+    {result&&<>
+      <p role="status">검색 결과 {result.count.toLocaleString('ko-KR')}건 · {result.page+1}페이지</p>
+      {!result.rows.length&&<p>조건에 맞는 자료가 없습니다.</p>}
+      <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,250px),1fr))',gap:10}}>
+        {result.rows.map(row=>{
+          const p=row.properties||{};
+          const address=p.address||row.normalized_address;
+          const stale=!row.last_seen_at||Date.now()-new Date(row.last_seen_at).getTime()>86400000;
+          return <article key={row.id} style={{border:'1px solid #d0d7de',borderRadius:10,padding:12,overflowWrap:'anywhere'}}>
+            <strong>{address} {p.real_unit||row.normalized_unit||''}호</strong>
+            <p>{row.source_property_type} · 매물번호 {p.listing_number??'미부여'}</p>
+            <p><strong>보증금 {moneyLabel(row.deposit_amount)} / 월세 {moneyLabel(row.rent_amount)}</strong><br/>관리비 {moneyLabel(row.management_fee_amount)}</p>
+            <p>{sourceLabels[row.source_status]||'상태 미확인'}{stale?' · 오래된 자료':''}<br/>원본 등록일 {row.source_registered_at||'미확인'}<br/>마지막 수집 {dateLabel(row.last_seen_at)}</p>
+            <p>내부 매물 상태: {p.status||'미확인'} / {p.availability_status||'미확인'}</p>
+            {address&&<a href={'https://map.naver.com/p/search/'+encodeURIComponent(address)} target="_blank" rel="noopener noreferrer">지도 보기</a>}
+          </article>;
+        })}
+      </div>
+      <div className="gumi-import-actions" style={{marginTop:12}}>
+        <button type="button" disabled={busy||result.page===0} onClick={()=>search(submitted,result.page-1)}>이전</button>
+        <button type="button" disabled={busy||(result.page+1)*result.pageSize>=result.count||result.page>=1000} onClick={()=>search(submitted,result.page+1)}>다음</button>
+      </div>
+    </>}
+  </section>;
+}
+
 export default function GumiVacancyImport({ supabase, onReload }) {
   const [session, setSession] = useState(null);
   const [text, setText] = useState('');
@@ -205,12 +272,14 @@ export default function GumiVacancyImport({ supabase, onReload }) {
   return (
     <section className="gumi-import-page">
       <div className="gumi-import-header">
-        <div><p className="section-eyebrow">GUMI VACANCY</p><h2>구미공실 가져오기</h2></div>
+        <div><p className="section-eyebrow">GUMI VACANCY</p><h2>칸 공실 조회 · 자료 가져오기</h2></div>
         <span className={`gumi-auth-chip ${session ? 'ok' : 'warn'}`}>{session ? '대표 관리자 통합 인증' : '쓰기 잠김'}</span>
       </div>
 
       {!session && <p className="gumi-auth-form">대표 관리자 인증 세션을 확인하고 있습니다. 세션이 만료된 경우 대표 관리자에서 다시 로그인해주세요.</p>}
 
+      <VacancySearch callApi={callApi} enabled={Boolean(session)} key={session?.user?.id || "signed-out"} />
+      <h3>구미공실 자료 가져오기</h3>
       <div className="gumi-batch-toolbar">
         <button type="button" onClick={startBatch} disabled={!session || busy || batch?.status === 'open'}>전체 갱신 작업 시작</button>
         <button type="button" onClick={resumeBatch} disabled={!session || busy}>열린 작업 재개</button>
