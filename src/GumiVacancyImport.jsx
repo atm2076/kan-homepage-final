@@ -80,7 +80,7 @@ function VacancySearch({ callApi, enabled }) {
             const p=row.properties||{};
             const address=p.address||row.normalized_address||'';
             const stale=!row.last_seen_at||Date.now()-new Date(row.last_seen_at).getTime()>86400000;
-            const values=[p.building_name||'미등록',String(p.real_unit||row.normalized_unit||'').replace(/호$/u,'')||'미확인',row.source_property_type,moneyLabel(row.deposit_amount),moneyLabel(row.rent_amount),moneyLabel(row.management_fee_amount),address||'미확인',p.listing_number??'미부여',(sourceLabels[row.source_status]||'상태 미확인')+(stale?' · 재확인 필요':''),dateLabel(row.last_seen_at)];
+            const values=[p.building_name||'미등록',String(p.real_unit||row.normalized_unit||'').replace(/호$/u,'')||'미확인',row.source_property_type,moneyLabel(row.deposit_amount),moneyLabel(row.rent_amount),(row.management_fee_amount == null || row.management_fee_amount === '' || Number(row.management_fee_amount) === 0 ? '포함' : moneyLabel(row.management_fee_amount)),address||'미확인',p.listing_number??'미부여',(sourceLabels[row.source_status]||'상태 미확인')+(stale?' · 재확인 필요':''),dateLabel(row.last_seen_at)];
             return <tr key={row.id} style={{background:i%2?'#f8faf7':'#fff'}}>
               {values.map((v,j)=><td key={j} style={{padding:'7px 6px',border:'1px solid #d5ddd0',whiteSpace:j===0||j===6||j===8?'normal':'nowrap',textAlign:[0,6,8].includes(j)?'left':'center'}}>{v}</td>)}
               <td style={{padding:6,border:'1px solid #d5ddd0',whiteSpace:'nowrap'}}>{address&&<a href={'https://map.naver.com/p/search/'+encodeURIComponent(/구미시/u.test(address)?address:'구미시 '+address)} target="_blank" rel="noopener noreferrer">지도</a>}</td>
@@ -88,7 +88,7 @@ function VacancySearch({ callApi, enabled }) {
           })}</tbody>
         </table>
       </div>
-      <p style={{fontSize:12,margin:'6px 0'}}>휴대폰에서는 표를 좌우로 이동해 나머지 정보를 확인할 수 있습니다. 건물명은 저장된 정보만 표시합니다.</p>
+      <p style={{fontSize:12,margin:'6px 0'}}>휴대폰에서는 표를 좌우로 이동해 나머지 정보를 확인할 수 있습니다. 관리비가 비어 있거나 0원이면 업무 기준에 따라 포함으로 표시합니다. 원본 계약조건은 확인이 필요합니다.</p>
       <div className="gumi-import-actions" style={{marginTop:12}}>
         <button type="button" disabled={busy||result.page===0} onClick={()=>search(submitted,result.page-1)}>이전</button>
         <button type="button" disabled={busy||(result.page+1)*result.pageSize>=result.count||result.page>=1000} onClick={()=>search(submitted,result.page+1)}>다음</button>
