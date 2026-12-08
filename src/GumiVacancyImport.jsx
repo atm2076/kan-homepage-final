@@ -97,20 +97,22 @@ function VacancySearch({ callApi, enabled }) {
   </section>;
 }
 
-function GemiWorkbookPanel({callApi,enabled}){
+function GemiWorkbookPanel({callApi,enabled,provider='gemi'}){
+  const dongjin=provider==='dongjin';
+  const providerName=dongjin?'동진주택관리':'개미주택관리';
   const [file,setFile]=useState(null),[date,setDate]=useState(''),[authorized,setAuthorized]=useState(false),[preview,setPreview]=useState(null),[result,setResult]=useState(null),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
   const [region,setRegion]=useState(''),[keyword,setKeyword]=useState(''),[type,setType]=useState('');
   const api=useRef(callApi);api.current=callApi;
   const seq=useRef(0);
   async function list(r=region,k=keyword,t=type,p=0){
     const id=++seq.current;
-    try{const next=await api.current({action:'gemi_xlsx_list',region:r,keyword:k,type:t,page:p});if(id===seq.current)setResult(next);}
+    try{const next=await api.current({action:'gemi_xlsx_list',provider,region:r,keyword:k,type:t,page:p});if(id===seq.current)setResult(next);}
     catch(e){if(id===seq.current)setMessage(e.message);}
   }
   useEffect(()=>{if(enabled)list('','','');return()=>{seq.current++;};},[enabled]);
   function choose(f){
     setFile(f||null);setPreview(null);setMessage('');
-    const m=f?.name.match(/(20\d{2})[.\-](\d{2})[.\-](\d{2})/u);
+    const m=f?.name.match(/(20\d{2})[.\-]?(\d{2})[.\-]?(\d{2})/u);
     setDate(m?m.slice(1).join('-'):'');
   }
   async function importFile(save){
@@ -118,9 +120,9 @@ function GemiWorkbookPanel({callApi,enabled}){
     setBusy(true);setMessage('');
     try{
       const base64=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.onerror=reject;reader.readAsDataURL(file);});
-      const next=await api.current({action:save?'gemi_xlsx_save':'gemi_xlsx_preview',base64,documentDate:date,authorized});
+      const next=await api.current({action:save?'gemi_xlsx_save':'gemi_xlsx_preview',provider,base64,documentDate:date,authorized});
       setPreview(next);
-      setMessage(save?'개미 공실자료를 저장했습니다.':'검수 완료. 건수 확인 후 저장하세요.');
+      setMessage(save?providerName+' 공실자료를 저장했습니다.':'검수 완료. 건수 확인 후 저장하세요.');
       if(save)await list('','','');
       if(save){setRegion('');setKeyword('');setType('');}
     }catch(e){setMessage(e.message||'엑셀 처리 실패');}
@@ -128,7 +130,7 @@ function GemiWorkbookPanel({callApi,enabled}){
   }
   const regions=result?.regions||[];
   return <section className="gumi-finalize-panel">
-    <h3>개미주택관리 공실표</h3>
+    <h3>{providerName} 공실표</h3>
     <p>자료 날짜: {result?.date||'미등록'} · 전체 {result?.total??0}건 · 자동 수집 주소는 연결 전입니다.</p>
     <div className="gumi-import-actions" style={{flexWrap:'wrap'}}>
       {['',...regions].map(v=><button type="button" key={v} aria-pressed={region===v} onClick={()=>{setRegion(v);list(v,keyword,type);}} style={{background:region===v?'#173b66':'white',color:region===v?'white':'#173b66',border:'1px solid #ccc',padding:8}}>{v||'전체'}</button>)}
@@ -139,13 +141,13 @@ function GemiWorkbookPanel({callApi,enabled}){
       <button type="submit">검색</button>
     </form>
     <p>검색 결과 {result?.count??0}건</p>
-    <div style={{overflowX:'auto'}}><table className="gumi-preview-table" style={{minWidth:800,width:'100%',borderCollapse:'collapse'}}><thead><tr style={{background:'#dcebcf'}}>{['건물명','호실(원본)','구분','전세','월세','도로명주소','번지주소','분류'].map(v=><th key={v}>{v}</th>)}</tr></thead><tbody>
-      {(result?.rows||[]).map((r,i)=><tr key={i}>{[r.building,r.unit,r.type,r.jeonse,r.monthly,r.roadAddress,r.address,r.sheets.join(', ')].map((v,j)=><td key={j} style={{border:'1px solid #d1d5db',padding:6}}>{v||'-'}</td>)}</tr>)}
+    <div style={{overflowX:'auto'}}><table className="gumi-preview-table" style={{minWidth:800,width:'100%',borderCollapse:'collapse'}}><thead><tr style={{background:'#dcebcf'}}>{(dongjin?['건물명','호실(원본)','구분','거래형태','보증금','월세','도로명주소','번지주소','관리업체','건물상태']:['건물명','호실(원본)','구분','전세','월세','도로명주소','번지주소','분류']).map(v=><th key={v}>{v}</th>)}</tr></thead><tbody>
+      {(result?.rows||[]).map((r,i)=><tr key={i}>{(dongjin?[r.building,r.unit,r.type,r.trade,r.deposit,r.rent,r.roadAddress,r.address,r.manager,r.buildingAge]:[r.building,r.unit,r.type,r.jeonse,r.monthly,r.roadAddress,r.address,r.sheets.join(', ')]).map((v,j)=><td key={j} style={{border:'1px solid #d1d5db',padding:6}}>{v||'-'}</td>)}</tr>)}
     </tbody></table></div>
     {result&&<div className="gumi-import-actions"><button type="button" disabled={!result.page} onClick={()=>list(region,keyword,type,result.page-1)}>이전</button><button type="button" disabled={(result.page+1)*result.pageSize>=result.count} onClick={()=>list(region,keyword,type,result.page+1)}>다음</button></div>}
-    <details style={{marginTop:16}}><summary>개미 공실 엑셀 등록 / 검수</summary>
+    <details style={{marginTop:16}}><summary>{providerName} 공실 엑셀 등록 / 검수</summary>
       <p>원본을 등록하면 연락처·출입정보·비고를 제외한 업무용 자료만 별도로 저장합니다. 기존 홈페이지 광고는 변경하지 않습니다.</p>
-      <input type="file" accept=".xlsx" disabled={busy} onChange={e=>choose(e.target.files?.[0])}/>
+      <input type="file" accept={dongjin?".xls":".xlsx"} disabled={busy} onChange={e=>choose(e.target.files?.[0])}/>
       <label>자료 날짜 <input type="date" value={date} disabled={busy} onChange={e=>{setDate(e.target.value);setPreview(null);}}/></label>
       <label><input type="checkbox" checked={authorized} disabled={busy} onChange={e=>{setAuthorized(e.target.checked);setPreview(null);}}/> 업체 자료의 내부 이용 권한 확인</label>
       <div className="gumi-import-actions"><button type="button" disabled={!enabled||!file||file.size>1500000||!date||!authorized||busy} onClick={()=>importFile(false)}>엑셀 분석</button><button type="button" disabled={!enabled||!preview||!authorized||busy} onClick={()=>importFile(true)}>공실자료 저장</button></div>
@@ -361,6 +363,7 @@ export default function GumiVacancyImport({ supabase, onReload }) {
 
       <VacancySearch callApi={callApi} enabled={Boolean(session)} key={session?.user?.id || "signed-out"} />
       <GemiWorkbookPanel callApi={callApi} enabled={Boolean(session)} key={"gemi-"+(session?.user?.id||"signed-out")} />
+      <GemiWorkbookPanel provider="dongjin" callApi={callApi} enabled={Boolean(session)} key={"dongjin-"+(session?.user?.id||"signed-out")} />
       <details open={busy||batch?.status==='open'||undefined}>
       <summary style={{cursor:'pointer',fontWeight:700,padding:'14px 0'}}>구미공실 자료 가져오기 및 관리 (펼치기)</summary>
       <div className="gumi-batch-toolbar">
