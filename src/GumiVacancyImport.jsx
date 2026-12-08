@@ -218,6 +218,19 @@ export default function GumiVacancyImport({ supabase, onReload }) {
         <span>상태: {batch?.status || '-'}</span>
       </div>
 
+      <label style={{display:'block',margin:'12px 0'}}>구미공실 원본 TXT/MD 파일 불러오기 (최대 4MB, 기존 구미공실 양식만 지원)
+        <input type="file" accept=".txt,.md,text/plain,text/markdown" disabled={busy} onChange={async (event) => {
+          const file = event.target.files?.[0];
+          if (!file) return;
+          try {
+            if (file.size > 4 * 1024 * 1024 || !/\.(txt|md)$/i.test(file.name)) throw new Error('4MB 이하 TXT 또는 MD 파일만 선택해주세요.');
+            const raw = await file.text();
+            setText(raw); setAnalysis(null); setPreview(null);
+            setMessage('파일을 불러왔습니다. 분석하기로 원본을 확인한 후 저장해주세요.');
+          } catch (error) { setMessage(error.message); }
+          finally { event.target.value = ''; }
+        }} />
+      </label>
       <textarea
         className="gumi-import-textarea"
         value={text}

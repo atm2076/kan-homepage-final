@@ -5361,7 +5361,7 @@ function selectAdminView(nextView) {
   url.hash = viewHashes[nextView] || viewHashes.register;
   window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
 }
-function lookupPropertyByNumber(value) {
+async function lookupPropertyByNumber(value) {
   setLookupResult(null);
   setLookupSearched(false);
   setLookupSubmittedNumber('');
@@ -5374,12 +5374,27 @@ function lookupPropertyByNumber(value) {
     return;
   }
 
-  const matchedProperty = /^\d+$/.test(normalizedNumber)
-    ? (properties || []).find(
-        (property) => getPublicPropertyNumber(property) === String(Number(normalizedNumber))
-      ) || null
-    : null;
-
+  if (!/^[1-9]\d{2,6}$/u.test(normalizedNumber)) {
+    setLookupSearched(true);
+    setLookupSubmittedNumber(normalizedNumber);
+    return;
+  }
+  let matchedProperty = null;
+  try {
+    const { data } = await supabase.auth.getSession();
+    const token = data?.session?.access_token;
+    if (!token) throw new Error('대표 관리자 재로그인이 필요합니다.');
+    const response = await fetch('/api/ai-consultation', {
+      method: 'POST', headers: {'Content-Type':'application/json', Authorization: `Bearer ${token}`},
+      body: JSON.stringify({action:'admin_lookup_property', listingNumber: normalizedNumber})
+    });
+    const result = await response.json();
+    if (!response.ok || !result.ok) throw new Error(result.error || '매물 검색에 실패했습니다.');
+    matchedProperty = result.property;
+  } catch (error) {
+    setStatus(error.message || '매물 조회 오류');
+    return;
+  }
   setLookupResult(matchedProperty);
   setLookupSearched(true);
   setLookupSubmittedNumber(normalizedNumber);

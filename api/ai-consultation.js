@@ -11,7 +11,7 @@ import {
   toAiPublicProperty
 } from '../src/consultationEngine.js';
 import { interpretConsultationMessage } from '../src/llmConsultation.js';
-import { compareProperties, describeProperty, extractListingNumbers, isPropertyQuestion } from '../src/consultationAnswers.js';
+import { compareProperties, describeProperty, extractListingNumbers, isPropertyQuestion, isSelfViewingRequest } from '../src/consultationAnswers.js';
 
 const MAX_MESSAGE_LENGTH = 1000;
 const PUBLIC_SELECT = 'id,listing_number,listing_type,title,category,property_type,trade_type,address,deposit,rent,maintenance_fee,area,floor_info,direction,parking,move_in,summary,description,photos,availability_status,status,ad_visibility,review_state,updated_at';
@@ -127,6 +127,13 @@ export default async function handler(req, res) {
     if (action.startsWith('admin_')) {
       const admin = await requireAdmin(req, service);
       if (!admin) return send(res, 403, { ok: false, error: '서버 검증 관리자 권한이 필요합니다.' });
+      if (action === 'admin_lookup_property') {
+        const number = String(body.listingNumber || '').trim();
+        if (!/^[1-9]\d{2,6}$/u.test(number)) return send(res, 400, { ok: false, error: '올바른 매물번호를 입력해주세요.' });
+        const { data, error } = await service.from('properties').select('*').eq('listing_number', Number(number)).maybeSingle();
+        if (error) throw error;
+        return send(res, 200, { ok: true, property: data || null });
+      }
       if (action === 'admin_list_viewing_requests') {
         const { data, error } = await service.from('viewing_requests')
           .select('id,conversation_id,property_id,customer_name,customer_phone,desired_date,desired_time,customer_conditions,consultation_summary,channel,staff_status,created_at,properties(listing_number,title,address)')
@@ -155,7 +162,7 @@ export default async function handler(req, res) {
 
     if (action === 'start') {
       const accessToken = crypto.randomBytes(32).toString('base64url');
-      const context = { conditions: {}, selectedPropertyId: body.propertyId || null, awaitingField: null };
+      const context = { conditions: {}, selectedPropertyId: null, awaitingField: null };
       const { data: conversation, error } = await service.from('ai_conversations')
         .insert({ channel: 'web', access_token_hash: tokenHash(accessToken), context })
         .select('id,status').single();
@@ -233,7 +240,10 @@ export default async function handler(req, res) {
       }
 
       // 매물번호 직접 질문, 비교, 직전 추천 매물의 장점 등은 금액 입력 없이 응답합니다.
-      const listingNumbers = extractListingNumbers(message);
+      const listingNumbers = context.awaitingField ? [] : extractListingNumbers(message);
+      const explicitSelfViewing = isSelfViewingRequest(message);
+      const viewingIntent = explicitSelfViewing || /보고\s*싶|방\s*보기|보러\s*가|예약|방문\s*(신청|예약|하고\s*싶)/u.test(message)
+        || llmIntent?.intent === 'viewing' || Boolean(context.awaitingField);
       const comparisonRequested = /비교|차이|어느\s*(방|쪽).*좋/u.test(message);
       // 새 매물 검색에 포함된 '월세/주차/사진'은 설명 질문으로 오인하지 않습니다.
       const freshSearch = /추천|찾아|보여\s*줘|있어\s*요|있나|더\s*싼|저렴|다른\s*방|조건.*방/u.test(message);
@@ -268,11 +278,15 @@ export default async function handler(req, res) {
         if (property) {
           context.selectedPropertyId = property.id;
           context.selectedPropertySnapshot = makeSnapshot(property);
-          const reply = describeProperty(context.selectedPropertySnapshot, message);
-          await saveAssistant(service, conversation.id, reply, context);
-          return send(res, 200, { ok: true, reply });
+          if (listingNumbers.length) context.selectedRecommendationId = null;
+          if (!viewingIntent) {
+            const reply = describeProperty(context.selectedPropertySnapshot, message);
+            const recommendations = [context.selectedPropertySnapshot];
+            await saveAssistant(service, conversation.id, reply, context);
+            return send(res, 200, { ok: true, reply, recommendations });
+          }
         }
-        if (listingNumbers.length || questionRequested) {
+        if (!property && (listingNumbers.length || questionRequested)) {
           const reply = listingNumbers.length
             ? '요청하신 매물번호는 현재 공개 중인 공실에서 확인되지 않습니다. 번호를 확인하거나 다른 매물을 추천받아 보세요.'
             : '설명할 매물을 먼저 선택해 주세요. 매물번호를 입력하거나 지역과 방 종류를 말씀하시면 추천해 드립니다.';
@@ -281,9 +295,6 @@ export default async function handler(req, res) {
         }
       }
 
-      const viewingIntent = /보고\s*싶|방\s*보기|보러\s*가|예약|방문\s*(신청|예약|하고\s*싶)/u.test(message)
-        || llmIntent?.intent === 'viewing'
-        || Boolean(context.awaitingField);
       if (context.viewingRequestId && viewingIntent) {
         const reply = '기존 방보기 요청이 접수되어 있습니다. 담당자가 확인 후 안내드립니다.';
         await saveAssistant(service, conversation.id, reply, context);
@@ -295,6 +306,18 @@ export default async function handler(req, res) {
         return send(res, 200, { ok: true, reply });
       }
       if (viewingIntent && context.selectedPropertyId) {
+        if (explicitSelfViewing) context.viewingMode = 'self_requested';
+        const available = await getPublicPropertyById(service, context.selectedPropertyId);
+        if (!available) {
+          context.awaitingField = null;
+          context.selectedPropertyId = null;
+          context.selectedPropertySnapshot = null;
+          context.selectedRecommendationId = null;
+          const reply = '선택한 매물의 공개 공실 상태가 변경되었습니다. 다른 매물을 선택해 주세요.';
+          await saveAssistant(service, conversation.id, reply, context);
+          return send(res, 200, { ok: true, reply });
+        }
+        context.selectedPropertySnapshot = makeSnapshot(available);
         const [field, question] = nextViewingQuestion(context);
         if (field) {
           context.awaitingField = field;
@@ -302,7 +325,8 @@ export default async function handler(req, res) {
           return send(res, 200, { ok: true, reply, viewingPending: true });
         }
         context.awaitingField = null;
-        const summary = `${context.customerName} 고객 · ${context.desiredDate} ${context.desiredTime} · 선택 매물 ${context.selectedPropertySnapshot?.listingNumber || context.selectedPropertyId}`;
+        const selfRequested = context.viewingMode === 'self_requested';
+        const summary = `${selfRequested ? '[셀프 방보기 희망 · 승인 전 출입 금지] ' : ''}${context.customerName} 고객 · ${context.desiredDate} ${context.desiredTime} · 선택 매물 ${context.selectedPropertySnapshot?.listingNumber || context.selectedPropertyId}`;
         const { data: request, error } = await service.from('viewing_requests').insert({
           conversation_id: conversation.id,
           property_id: context.selectedPropertyId,
@@ -311,13 +335,15 @@ export default async function handler(req, res) {
           customer_phone: context.customerPhone,
           desired_date: context.desiredDate,
           desired_time: context.desiredTime,
-          customer_conditions: context.conditions || {},
+          customer_conditions: { ...(context.conditions || {}), viewingMode: selfRequested ? 'self_requested' : 'staff_requested' },
           consultation_summary: summary,
           channel: conversation.channel
         }).select('id').single();
         if (error) throw error;
         context.viewingRequestId = request.id;
-        const reply = '방보기 요청이 접수되었습니다. 담당자가 확인 후 안내드립니다.';
+        const reply = selfRequested
+          ? '셀프 방보기 희망 요청이 접수되었습니다. 아직 출입 승인이 된 것은 아닙니다. 담당자가 공실과 임대인 동의를 확인한 뒤 연락드리겠습니다. 승인 전에는 출입하지 마세요.'
+          : '방보기 요청이 접수되었습니다. 담당자가 확인 후 안내드립니다.';
         await saveAssistant(service, conversation.id, reply, context, { status: 'viewing_requested', customer_name: context.customerName, customer_phone: context.customerPhone });
         return send(res, 200, { ok: true, reply, viewingRequestId: request.id });
       }

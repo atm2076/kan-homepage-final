@@ -100,9 +100,9 @@ export default function AIConsultation() {
     else if (conversation && !messages.length) await restore();
   }
 
-  async function submit(event) {
-    event.preventDefault();
-    const message = input.trim();
+  async function submit(event, explicitMessage = null) {
+    event?.preventDefault();
+    const message = (explicitMessage ?? input).trim();
     if (!message || busy) return;
     let active = conversation;
     if (!active) active = await start();
@@ -135,7 +135,7 @@ export default function AIConsultation() {
           ? <div key={`${message.role}-${index}`} className={`ai-message ${message.role}`}>
             <p>{message.content.split('\n').filter((line) => !line.trim().startsWith('/#/listing/')).join('\n')}</p>
             <div style={{ display: 'grid', gap: 10, marginTop: 10 }}>
-              {message.recommendations.map((recommendation) => <a key={recommendation.propertyId} href={recommendation.detailUrl} style={{ display: 'grid', gridTemplateColumns: '88px 1fr', gap: 10, padding: 10, border: '1px solid #ddd', borderRadius: 10, color: 'inherit', textDecoration: 'none' }}>
+              {message.recommendations.map((recommendation) => <div key={recommendation.propertyId}><a href={recommendation.detailUrl} style={{ display: 'grid', gridTemplateColumns: '88px 1fr', gap: 10, padding: 10, border: '1px solid #ddd', borderRadius: 10, color: 'inherit', textDecoration: 'none' }}>
                 {recommendation.photoUrls?.[0]
                   ? <img src={recommendation.photoUrls[0]} alt={recommendation.title || `매물번호 ${recommendation.listingNumber}`} style={{ width: 88, height: 88, objectFit: 'cover', borderRadius: 8 }} />
                   : <span style={{ width: 88, height: 88, display: 'grid', placeItems: 'center', borderRadius: 8, background: '#f1f1f1' }}>사진 준비중</span>}
@@ -146,7 +146,10 @@ export default function AIConsultation() {
                   보증금 {recommendation.deposit || '-'} / 월세 {recommendation.rent || '-'}<br />
                   관리비 {recommendation.maintenanceFee || '-'}
                 </span>
-              </a>)}
+              </a><div style={{display:'flex',gap:8,flexWrap:'wrap',marginTop:6}}>
+                <button type="button" disabled={busy} onClick={() => submit(null, `매물번호 ${recommendation.listingNumber} 방보기 예약`)}>직원 안내 요청</button>
+                <button type="button" disabled={busy} onClick={() => submit(null, `매물번호 ${recommendation.listingNumber} 혼자 방보기 예약`)}>혼자 방보기 요청</button>
+              </div></div>)}
             </div>
           </div>
           : <p key={`${message.role}-${index}`} className={`ai-message ${message.role}`}>{message.content}</p>)}
@@ -196,6 +199,6 @@ export function ViewingRequestsAdmin({ supabase, onCount }) {
   useEffect(() => { load(); }, []);
 
   return <section className="viewing-admin"><div className="viewing-admin-head"><h3>방보기 요청</h3><button type="button" onClick={load} disabled={busy}>새로고침</button></div><p>{message}</p>
-    {items.map((item) => <article key={item.id}><div><strong>{item.customer_name} · {item.customer_phone}</strong><p>{item.desired_date} {String(item.desired_time).slice(0, 5)} · 매물번호 {item.properties?.listing_number || '-'}</p><p>{item.properties?.address || ''}</p><small>{item.consultation_summary}</small></div><select value={item.staff_status} onChange={(event) => update(item.id, event.target.value)} disabled={busy}><option value="new">신규</option><option value="contacted">연락함</option><option value="confirmed">일정확정</option><option value="completed">완료</option><option value="cancelled">취소</option></select></article>)}
+    {items.map((item) => <article key={item.id}><div><strong>{item.customer_name} · {item.customer_phone}</strong><p>{item.desired_date} {String(item.desired_time).slice(0, 5)} · 매물번호 {item.properties?.listing_number || '-'}</p><p>{item.properties?.address || ''}</p>{item.customer_conditions?.viewingMode === 'self_requested' && <p><strong>셀프 방보기 희망 · 임대인 동의와 공실 확인 후 연락</strong></p>}<small>{item.consultation_summary}</small></div><select value={item.staff_status} onChange={(event) => update(item.id, event.target.value)} disabled={busy}><option value="new">신규</option><option value="contacted">연락함</option><option value="confirmed">일정확정</option><option value="completed">완료</option><option value="cancelled">취소</option></select></article>)}
   </section>;
 }
