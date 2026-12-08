@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { supabase, isSupabaseReady } from './supabaseClient';
-import GumiVacancyImport from './GumiVacancyImport';
+import GumiVacancyImport, { StaffVacancySearch } from './GumiVacancyImport';
 import AIConsultation, { AIConsultationCallout, ViewingRequestsAdmin, openAiConsultation } from './AIConsultation';
 import './styles.css';
 import { publicLegalDisclosures, recoverRentalFacts, normalizeRecordedDirection, normalizeRecordedArea, normalizeMaintenanceText, splitBuildingUse, formatBuildingUse, isMultiFamilyBuildingSale, isOwnerlessMultiFamilySale } from './publicLegalDisclosures.js';
@@ -7642,6 +7642,13 @@ if (isStaffMode && currentStaff?.code) {
 </nav>
 )}
 
+        {isStaffMode && isAdmin && (
+          <nav className="admin-menu-strip" aria-label="직원 업무 메뉴">
+            <button type="button" className={`admin-vacancy-entry ${staffView==='vacancies'?'active':''}`} onClick={()=>setStaffView('vacancies')}>칸 공실조회</button>
+            <button type="button" className={staffView==='register'?'active':''} onClick={()=>setStaffView('register')}>새 매물 등록</button>
+            <button type="button" className={staffView==='mine'?'active':''} onClick={()=>setStaffView('mine')}>내가 올린 매물</button>
+          </nav>
+        )}
         {!mode ? (
           <div className="mode-choice">
             <button type="button" onClick={() => chooseMode('staff')}>
@@ -7699,7 +7706,9 @@ if (isStaffMode && currentStaff?.code) {
           <OwnerPasswordForm verifyOwnerSession={verifyOwnerSession} onCancel={()=>setOwnerPasswordOpen(false)} onChanged={message=>{setOwnerPasswordOpen(false);setIsAdmin(false);setStatus(message);}} />
         ) : (
           <div className={`admin-grid simple-admin-grid admin-view-${isAdminMode ? adminView : 'staff-mode'}`}>
-            {isAdminMode && adminView === 'gumi-import' ? (
+            {isStaffMode && staffView === 'vacancies' ? (
+              <StaffVacancySearch supabase={supabase} />
+            ) : isAdminMode && adminView === 'gumi-import' ? (
               <GumiVacancyImport supabase={supabase} onReload={reload} />
             ) : isAdminMode && adminView === 'viewings' ? (
               <ViewingRequestsAdmin supabase={supabase} onCount={setViewingRequestCount} />
