@@ -8,7 +8,7 @@ function Stat({ label, value }) {
 }
 
 const quickNeighborhoods = ['인의동','진평동','구평동','황상동','임수동','시미동','옥계동','구포동','산동읍','양포동','사곡동','상모동','임은동','광평동','송정동','형곡동','원평동','봉곡동','도량동','선기동','지산동','비산동','공단동','신평동','오태동','고아읍','선산읍','해평면'];
-const vacancyDefaults = {address:'',building:'',type:'',maxDeposit:'',maxRent:'',state:'active',sort:'recent'};
+const vacancyDefaults = {address:'',building:'',type:'',condition:'',maxDeposit:'',maxRent:'',state:'active',sort:'recent'};
 const sourceLabels = {active:'자료에 있음 · 공실 재확인',missing:'원본에서 누락',unavailable:'이용 불가',expired:'자료 만료'};
 const dateLabel = value => value ? new Date(value).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'}) : '미확인';
 const moneyLabel = value => value == null || value === '' ? '미확인' : Number(value).toLocaleString('ko-KR')+'만';
@@ -53,7 +53,8 @@ function VacancySearch({ callApi, enabled }) {
       <strong>동네 선택</strong>
       <div style={{display:'flex',flexWrap:'wrap',gap:6}}>{['',...neighborhoods].map(v=><button type="button" key={v} disabled={!enabled} aria-pressed={filters.address===v} style={quickStyle(filters.address===v)} onClick={()=>quickSelect('address',v)}>{v||'구미 전체'}</button>)}</div>
     </div>
-    <div style={{margin:'12px 0'}}><strong>방 종류 선택</strong><div style={{display:'flex',flexWrap:'wrap',gap:6,marginTop:6}}>{['','원룸','미니투룸','투룸','주인세대'].map(v=><button type="button" key={v} disabled={!enabled} aria-pressed={filters.type===v} style={quickStyle(filters.type===v)} onClick={()=>quickSelect('type',v)}>{v||'전체 종류'}</button>)}</div></div>
+    <div style={{margin:'12px 0'}}><strong>방 종류 선택</strong><div style={{display:'flex',flexWrap:'wrap',gap:6,marginTop:6}}>{['','원룸','미니투룸','투룸','쓰리룸','주인세대','상가','아파트'].map(v=><button type="button" key={v} disabled={!enabled} aria-pressed={filters.type===v} style={quickStyle(filters.type===v)} onClick={()=>quickSelect('type',v)}>{v||'전체 종류'}</button>)}</div></div>
+    <div style={{display:'flex',flexWrap:'wrap',gap:6}}><button type="button" disabled={!enabled} aria-pressed={filters.condition==='신축'} style={quickStyle(filters.condition==='신축')} onClick={()=>quickSelect('condition',filters.condition==='신축'?'':'신축')}>신축만 보기</button><span style={{alignSelf:'center',fontSize:12,color:'#64748b'}}>신축·상가·아파트는 원본 분류가 등록된 경우만 조회됩니다.</span></div>
     <form onSubmit={e=>{e.preventDefault();search(filters);}}>
       <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,145px),1fr))',gap:10}}>
         <label style={fieldStyle}>주소 / 동<input style={inputStyle} value={filters.address} onChange={e=>field('address',e.target.value)} maxLength={100} placeholder="인의동, 진평동 등"/></label>
@@ -71,18 +72,18 @@ function VacancySearch({ callApi, enabled }) {
     {error&&<p role="alert">{error}</p>}
     {busy&&<p role="status">공실자료를 확인 중입니다.</p>}
     {result&&<>
-      <p role="status" style={{fontWeight:700,fontSize:18}}>{submitted?.address||'구미 전체'} · {submitted?.type||'전체 종류'} · {result.count.toLocaleString('ko-KR')}건 · {result.page+1}페이지</p>
+      <p role="status" style={{fontWeight:700,fontSize:18}}>{submitted?.address||'구미 전체'} · {submitted?.type||'전체 종류'}{submitted?.condition?' · '+submitted.condition:''} · {result.count.toLocaleString('ko-KR')}건 · {result.page+1}페이지</p>
       {!result.rows.length&&<p>조건에 맞는 자료가 없습니다.</p>}
       <div style={{overflowX:'auto',maxWidth:'100%',border:'1px solid #d1d5db'}}>
         <table className="gumi-preview-table" style={{width:'100%',minWidth:950,borderCollapse:'collapse',fontSize:13}}>
-          <thead><tr style={{background:'#dcebcf'}}>{['건물명','호실','구분','보증금 (만)','월세 (만)','관리비 (만)','주소','매물번호','자료 상태','마지막 수집','지도'].map(v=><th key={v} scope="col" style={{padding:'9px 6px',whiteSpace:'nowrap',border:'1px solid #cbd5c0',color:'#24351a'}}>{v}</th>)}</tr></thead>
+          <thead><tr style={{background:'#dcebcf'}}>{['건물명','주소','호실','구분','보증금 (만)','월세 (만)','관리비 (만)','매물번호','자료 상태','마지막 수집','지도'].map(v=><th key={v} scope="col" style={{padding:'9px 6px',whiteSpace:'nowrap',border:'1px solid #cbd5c0',color:'#24351a'}}>{v}</th>)}</tr></thead>
           <tbody>{result.rows.map((row,i)=>{
             const p=row.properties||{};
             const address=p.address||row.normalized_address||'';
             const stale=!row.last_seen_at||Date.now()-new Date(row.last_seen_at).getTime()>86400000;
-            const values=[p.building_name||'미등록',String(p.real_unit||row.normalized_unit||'').replace(/호$/u,'')||'미확인',row.source_property_type,moneyLabel(row.deposit_amount),moneyLabel(row.rent_amount),(row.management_fee_amount == null || row.management_fee_amount === '' || Number(row.management_fee_amount) === 0 ? '포함' : moneyLabel(row.management_fee_amount)),address||'미확인',p.listing_number??'미부여',(sourceLabels[row.source_status]||'상태 미확인')+(stale?' · 재확인 필요':''),dateLabel(row.last_seen_at)];
+            const values=[p.building_name||'미등록',address||'미확인',String(p.real_unit||row.normalized_unit||'').replace(/호$/u,'')||'미확인',row.source_property_type,moneyLabel(row.deposit_amount),moneyLabel(row.rent_amount),(row.management_fee_amount == null || row.management_fee_amount === '' || Number(row.management_fee_amount) === 0 ? '포함' : moneyLabel(row.management_fee_amount)),p.listing_number??'미부여',(sourceLabels[row.source_status]||'상태 미확인')+(stale?' · 재확인 필요':''),dateLabel(row.last_seen_at)];
             return <tr key={row.id} style={{background:i%2?'#f8faf7':'#fff'}}>
-              {values.map((v,j)=><td key={j} style={{padding:'7px 6px',border:'1px solid #d5ddd0',whiteSpace:j===0||j===6||j===8?'normal':'nowrap',textAlign:[0,6,8].includes(j)?'left':'center'}}>{v}</td>)}
+              {values.map((v,j)=><td key={j} style={{padding:'7px 6px',border:'1px solid #d5ddd0',whiteSpace:j===0||j===1||j===8?'normal':'nowrap',textAlign:[0,1,8].includes(j)?'left':'center'}}>{v}</td>)}
               <td style={{padding:6,border:'1px solid #d5ddd0',whiteSpace:'nowrap'}}>{address&&<a href={'https://map.naver.com/p/search/'+encodeURIComponent(/구미시/u.test(address)?address:'구미시 '+address)} target="_blank" rel="noopener noreferrer">지도</a>}</td>
             </tr>;
           })}</tbody>
@@ -137,7 +138,7 @@ function GemiWorkbookPanel({callApi,enabled,provider='gemi'}){
     </div>
     <form onSubmit={e=>{e.preventDefault();list();}} style={{display:'flex',gap:8,flexWrap:'wrap',margin:'12px 0'}}>
       <input value={keyword} onChange={e=>setKeyword(e.target.value)} placeholder="건물명 / 주소 / 호실" maxLength={100}/>
-      <select value={type} onChange={e=>setType(e.target.value)}><option value="">전체 종류</option>{['원룸','미투','투룸','쓰리룸'].map(v=><option key={v}>{v}</option>)}</select>
+      <select value={type} onChange={e=>setType(e.target.value)}><option value="">전체 종류</option>{['원룸','미투','투룸','쓰리룸','주인세대','상가','아파트'].map(v=><option key={v}>{v}</option>)}</select>
       <button type="submit">검색</button>
     </form>
     <p>검색 결과 {result?.count??0}건</p>
