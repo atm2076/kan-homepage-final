@@ -8,7 +8,7 @@ function Stat({ label, value }) {
 }
 
 const quickNeighborhoods = ['인의동','진평동','구평동','황상동','임수동','시미동','옥계동','구포동','산동읍','양포동','사곡동','상모동','임은동','광평동','송정동','형곡동','원평동','봉곡동','도량동','선기동','지산동','비산동','공단동','신평동','오태동','고아읍','선산읍','해평면'];
-const vacancyDefaults = {address:'',type:'',maxDeposit:'',maxRent:'',state:'active',sort:'recent'};
+const vacancyDefaults = {address:'',building:'',type:'',maxDeposit:'',maxRent:'',state:'active',sort:'recent'};
 const sourceLabels = {active:'자료에 있음 · 공실 재확인',missing:'원본에서 누락',unavailable:'이용 불가',expired:'자료 만료'};
 const dateLabel = value => value ? new Date(value).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'}) : '미확인';
 const moneyLabel = value => value == null || value === '' ? '미확인' : Number(value).toLocaleString('ko-KR')+'만';
@@ -41,23 +41,23 @@ function VacancySearch({ callApi, enabled }) {
     const next={...filters,[key]:value};
     setFilters(next);search(next);
   }
-  const neighborhoods=[...new Set([...quickNeighborhoods,...(result?.rows||[]).map(r=>String(r.normalized_address||'').match(/^([가-힣]+(?:동|읍|면))(?=\\s|$)/u)?.[1]).filter(Boolean)])];
+  const neighborhoods=[...new Set([...quickNeighborhoods,...(result?.rows||[]).map(r=>String(r.normalized_address||'').match(/^([가-힣]+(?:동|읍|면))(?=\s|$)/u)?.[1]).filter(Boolean)])];
   const quickStyle=selected=>({padding:'9px 12px',minHeight:40,border:'1px solid #cbd5e1',borderRadius:8,background:selected?'#173b66':'#fff',color:selected?'#fff':'#173b66',fontWeight:selected?700:500,cursor:'pointer'});
   const field=(key,value)=>setFilters(prev=>({...prev,[key]:value}));
   const fieldStyle={display:'grid',gap:4,minWidth:0};
   const inputStyle={width:'100%',boxSizing:'border-box',minHeight:42,padding:8,border:'1px solid #b9c2cd',borderRadius:8,background:'white',color:'#17233a'};
   return <section className="gumi-finalize-panel" aria-label="칸 공실 검색">
     <h3>칸 공실 조회</h3>
-    <p>기존 구미공실에서 가져온 자료를 주소와 임대조건으로 검색합니다. 원본에 있는 매물도 실제 입주 가능 여부는 담당자 확인이 필요합니다.</p>
+    <p style={{margin:"6px 0"}}>원본 공실자료 · 실제 입주 가능 여부는 담당자 확인 필요</p>
     <div style={{margin:'12px 0'}}>
-      <strong>동네 선택</strong><p style={{margin:'6px 0'}}>동네를 누르면 매물이 바로 표시됩니다. 표시된 동네는 검색 바로가기이며 공실 존재 여부는 결과에서 확인하세요.</p>
+      <strong>동네 선택</strong>
       <div style={{display:'flex',flexWrap:'wrap',gap:6}}>{['',...neighborhoods].map(v=><button type="button" key={v} disabled={!enabled} aria-pressed={filters.address===v} style={quickStyle(filters.address===v)} onClick={()=>quickSelect('address',v)}>{v||'구미 전체'}</button>)}</div>
     </div>
     <div style={{margin:'12px 0'}}><strong>방 종류 선택</strong><div style={{display:'flex',flexWrap:'wrap',gap:6,marginTop:6}}>{['','원룸','미니투룸','투룸','주인세대'].map(v=><button type="button" key={v} disabled={!enabled} aria-pressed={filters.type===v} style={quickStyle(filters.type===v)} onClick={()=>quickSelect('type',v)}>{v||'전체 종류'}</button>)}</div></div>
     <form onSubmit={e=>{e.preventDefault();search(filters);}}>
       <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,145px),1fr))',gap:10}}>
         <label style={fieldStyle}>주소 / 동<input style={inputStyle} value={filters.address} onChange={e=>field('address',e.target.value)} maxLength={100} placeholder="인의동, 진평동 등"/></label>
-        <label style={fieldStyle}>방 종류<select style={inputStyle} value={filters.type} onChange={e=>field('type',e.target.value)}>{['','원룸','미니투룸','투룸','주인세대'].map(v=><option key={v} value={v}>{v||'전체'}</option>)}</select></label>
+        <label style={fieldStyle}>건물명<input style={inputStyle} value={filters.building} onChange={e=>field("building",e.target.value)} maxLength={100} placeholder="건물명 검색"/></label>
         <label style={fieldStyle}>보증금 이하 (만원)<input style={inputStyle} type="number" min="0" step="any" inputMode="decimal" value={filters.maxDeposit} onChange={e=>field('maxDeposit',e.target.value)} placeholder="예: 500"/></label>
         <label style={fieldStyle}>월세 이하 (만원)<input style={inputStyle} type="number" min="0" step="any" inputMode="decimal" value={filters.maxRent} onChange={e=>field('maxRent',e.target.value)} placeholder="예: 35"/></label>
         <label style={fieldStyle}>자료 상태<select style={inputStyle} value={filters.state} onChange={e=>field('state',e.target.value)}>{[['active','원본에 있음'],['all','전체'],['missing','원본 누락'],['unavailable','이용 불가'],['expired','만료']].map(([v,t])=><option key={v} value={v}>{t}</option>)}</select></label>
@@ -73,21 +73,22 @@ function VacancySearch({ callApi, enabled }) {
     {result&&<>
       <p role="status" style={{fontWeight:700,fontSize:18}}>{submitted?.address||'구미 전체'} · {submitted?.type||'전체 종류'} · {result.count.toLocaleString('ko-KR')}건 · {result.page+1}페이지</p>
       {!result.rows.length&&<p>조건에 맞는 자료가 없습니다.</p>}
-      <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,250px),1fr))',gap:10}}>
-        {result.rows.map(row=>{
-          const p=row.properties||{};
-          const address=p.address||row.normalized_address;
-          const stale=!row.last_seen_at||Date.now()-new Date(row.last_seen_at).getTime()>86400000;
-          return <article key={row.id} style={{border:'1px solid #d0d7de',borderRadius:10,padding:12,overflowWrap:'anywhere'}}>
-            <strong>{address} {String(p.real_unit||row.normalized_unit||'').replace(/호$/u,'')}{p.real_unit||row.normalized_unit?'호':''}</strong>
-            <p>{row.source_property_type} · 매물번호 {p.listing_number??'미부여'}</p>
-            <p><strong>보증금 {moneyLabel(row.deposit_amount)} / 월세 {moneyLabel(row.rent_amount)}</strong><br/>관리비 {moneyLabel(row.management_fee_amount)}</p>
-            <p>{sourceLabels[row.source_status]||'상태 미확인'}{stale?' · 오래된 자료':''}<br/>원본 등록일 {row.source_registered_at||'미확인'}<br/>마지막 수집 {dateLabel(row.last_seen_at)}</p>
-            <p>내부 매물 상태: {p.status||'미확인'} / {p.availability_status||'미확인'}</p>
-            {address&&<a href={'https://map.naver.com/p/search/'+encodeURIComponent(/구미시/u.test(address)?address:'구미시 '+address)} target="_blank" rel="noopener noreferrer">지도 보기</a>}
-          </article>;
-        })}
+      <div style={{overflowX:'auto',maxWidth:'100%',border:'1px solid #d1d5db'}}>
+        <table className="gumi-preview-table" style={{width:'100%',minWidth:950,borderCollapse:'collapse',fontSize:13}}>
+          <thead><tr style={{background:'#dcebcf'}}>{['건물명','호실','구분','보증금 (만)','월세 (만)','관리비 (만)','주소','매물번호','자료 상태','마지막 수집','지도'].map(v=><th key={v} scope="col" style={{padding:'9px 6px',whiteSpace:'nowrap',border:'1px solid #cbd5c0',color:'#24351a'}}>{v}</th>)}</tr></thead>
+          <tbody>{result.rows.map((row,i)=>{
+            const p=row.properties||{};
+            const address=p.address||row.normalized_address||'';
+            const stale=!row.last_seen_at||Date.now()-new Date(row.last_seen_at).getTime()>86400000;
+            const values=[p.building_name||'미등록',String(p.real_unit||row.normalized_unit||'').replace(/호$/u,'')||'미확인',row.source_property_type,moneyLabel(row.deposit_amount),moneyLabel(row.rent_amount),moneyLabel(row.management_fee_amount),address||'미확인',p.listing_number??'미부여',(sourceLabels[row.source_status]||'상태 미확인')+(stale?' · 재확인 필요':''),dateLabel(row.last_seen_at)];
+            return <tr key={row.id} style={{background:i%2?'#f8faf7':'#fff'}}>
+              {values.map((v,j)=><td key={j} style={{padding:'7px 6px',border:'1px solid #d5ddd0',whiteSpace:j===0||j===6||j===8?'normal':'nowrap',textAlign:[0,6,8].includes(j)?'left':'center'}}>{v}</td>)}
+              <td style={{padding:6,border:'1px solid #d5ddd0',whiteSpace:'nowrap'}}>{address&&<a href={'https://map.naver.com/p/search/'+encodeURIComponent(/구미시/u.test(address)?address:'구미시 '+address)} target="_blank" rel="noopener noreferrer">지도</a>}</td>
+            </tr>;
+          })}</tbody>
+        </table>
       </div>
+      <p style={{fontSize:12,margin:'6px 0'}}>휴대폰에서는 표를 좌우로 이동해 나머지 정보를 확인할 수 있습니다. 건물명은 저장된 정보만 표시합니다.</p>
       <div className="gumi-import-actions" style={{marginTop:12}}>
         <button type="button" disabled={busy||result.page===0} onClick={()=>search(submitted,result.page-1)}>이전</button>
         <button type="button" disabled={busy||(result.page+1)*result.pageSize>=result.count||result.page>=1000} onClick={()=>search(submitted,result.page+1)}>다음</button>
