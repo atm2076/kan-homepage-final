@@ -7572,6 +7572,9 @@ if (isStaffMode && currentStaff?.code) {
         )}
 {isAdminMode && (
 <nav className="admin-menu-strip" aria-label="관리자 메뉴">
+  <button type="button" className={`admin-vacancy-entry ${adminView === 'gumi-import' ? 'active' : ''}`} onClick={() => {setOwnerPasswordOpen(false);selectAdminView('gumi-import');}}>
+    칸 공실조회
+  </button>
   <button
     type="button"
     className={isAdminMode && adminView === 'lookup' ? 'active' : ''}
@@ -7613,13 +7616,7 @@ if (isStaffMode && currentStaff?.code) {
     ? ` ${duplicatePropertyGroups.length}`
     : ''}
 </button>
-<button
-  type="button"
-  className={isAdminMode && adminView === 'gumi-import' ? 'active' : ''}
-  onClick={() => selectAdminView('gumi-import')}
->
-  칸 공실조회
-</button>
+
 <button
   type="button"
   className={isAdminMode && adminView === 'viewings' ? 'active' : ''}
