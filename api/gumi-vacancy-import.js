@@ -130,6 +130,40 @@ export default async function handler(req, res) {
     if (action === 'check_admin_session') {
       return send(res, 200, {ok:true, authorized:true});
     }
+    if (action === 'search_vacancies') {
+      // This is a read-only owner operation. Source availability is not a physical vacancy confirmation.
+      const address = String(body.address ?? '').trim().replace(/^(?:경상북도|경북)\s*/u, '').replace(/^구미시\s*/u, '').trim();
+      const type = String(body.type ?? '');
+      const state = String(body.state ?? 'active');
+      const sorts = { recent: ['last_seen_at', false], rent: ['rent_amount', true], deposit: ['deposit_amount', true] };
+      const sort = String(body.sort ?? 'recent');
+      const page = Number(body.page ?? 0);
+      const maxRent = body.maxRent === '' || body.maxRent == null ? null : Number(body.maxRent);
+      const maxDeposit = body.maxDeposit === '' || body.maxDeposit == null ? null : Number(body.maxDeposit);
+      const allowedMoney = value => value === null || (Number.isFinite(value) && value >= 0 && value <= 100000000);
+      if (address.length > 100 || !/^[\p{L}\p{N}\s-]*$/u.test(address)
+        || !['', '원룸', '미니투룸', '투룸', '주인세대'].includes(type)
+        || !['active','missing','unavailable','expired','all'].includes(state)
+        || !Object.hasOwn(sorts, sort) || !Number.isInteger(page) || page < 0 || page > 1000
+        || !allowedMoney(maxRent) || !allowedMoney(maxDeposit)) {
+        return send(res, 400, {ok:false,error:'검색 조건을 확인해주세요.'});
+      }
+      const pageSize = 40;
+      let query = service.from('property_sources')
+        .select('id,property_id,source_type,normalized_address,normalized_unit,source_property_type,deposit_amount,rent_amount,management_fee_amount,source_status,source_registered_at,last_seen_at,properties!inner(id,listing_number,address,real_unit,availability_status,status,review_state)', {count:'exact'})
+        .eq('source_type','gumi_vacancy');
+      if (state !== 'all') query = query.eq('source_status', state);
+      if (address) query = query.ilike('normalized_address', '%' + address + '%');
+      if (type) query = query.eq('source_property_type',type);
+      if (maxRent !== null) query = query.lte('rent_amount',maxRent);
+      if (maxDeposit !== null) query = query.lte('deposit_amount',maxDeposit);
+      const [field, ascending] = sorts[sort];
+      const {data,error,count} = await query.order(field,{ascending,nullsFirst:false})
+        .order('id',{ascending:true}).range(page*pageSize,(page+1)*pageSize-1);
+      if (error) throw error;
+      return send(res,200,{ok:true,rows:data||[],count:count??0,page,pageSize});
+    }
+
     if (action === 'create_batch') {
       const { data, error } = await service.rpc('gumi_create_import_batch', { p_user_id: auth.user.id });
       if (error) throw error;
