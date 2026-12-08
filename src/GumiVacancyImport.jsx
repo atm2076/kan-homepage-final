@@ -158,6 +158,64 @@ function GemiWorkbookPanel({callApi,enabled,provider='gemi'}){
   </section>;
 }
 
+export function StaffVacancySearch({supabase}) {
+  const [email,setEmail]=useState('');
+  const [password,setPassword]=useState('');
+  const [verified,setVerified]=useState(false);
+  const [busy,setBusy]=useState(false);
+  const [message,setMessage]=useState('');
+  const [sessionId,setSessionId]=useState('');
+  async function request(payload, suppliedToken) {
+    const token=suppliedToken || (await supabase.auth.getSession()).data?.session?.access_token;
+    if(!token) throw new Error('직원 공실조회 계정으로 로그인해주세요.');
+    const response=await fetch('/api/gumi-vacancy-import',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(payload)});
+    const result=await response.json();
+    if(!response.ok || !result.ok) throw new Error(result.error||'공실조회 실패');
+    return result;
+  }
+  useEffect(()=>{
+    let live=true, revision=0;
+    async function validate(session){
+      const current=++revision;
+      if(!session?.access_token){if(live)setVerified(false);return;}
+      try{
+        const result=await request({action:'check_vacancy_session'},session.access_token);
+        if(live&&current===revision){setVerified(result.access==='staff');setSessionId(session.user?.id||'');}
+      }catch{if(live&&current===revision)setVerified(false);}
+    }
+    supabase.auth.getSession().then(({data})=>{if(live)void validate(data?.session);});
+    const {data:sub}=supabase.auth.onAuthStateChange((event,session)=>{
+      if(event==='SIGNED_OUT'){revision++;if(live)setVerified(false);return;}
+      setTimeout(()=>{if(live)void validate(session);},0);
+    });
+    return()=>{live=false;revision++;sub?.subscription?.unsubscribe();};
+  },[supabase]);
+  async function login(e){
+    e.preventDefault();if(busy)return;setBusy(true);setMessage('');
+    try{
+      const {data,error}=await supabase.auth.signInWithPassword({email:email.trim(),password});
+      if(error||!data?.session)throw new Error('등록된 직원 이메일과 비밀번호를 확인해주세요.');
+      const result=await request({action:'check_vacancy_session'},data.session.access_token);
+      if(result.access!=='staff')throw new Error('직원 공실조회 권한이 없습니다. 대표 관리자 계정은 대표 메뉴를 사용해주세요.');
+      setSessionId(data.user.id);setVerified(true);
+    }catch(e){setVerified(false);await supabase.auth.signOut({scope:'local'});setMessage(e.message);}
+    finally{setBusy(false);setPassword('');}
+  }
+  async function logout(){
+    const {error}=await supabase.auth.signOut({scope:'local'});
+    setVerified(false);setSessionId('');setMessage(error?'로그아웃 상태를 확인해주세요.':'로그아웃했습니다.');
+  }
+  return <div className="gumi-import-page">
+    {verified?<><div className="gumi-import-actions"><strong>직원 공실조회 · 읽기 전용</strong><button type="button" onClick={logout}>공실조회 로그아웃</button></div><VacancySearch callApi={request} enabled={verified} key={sessionId}/></>:<form className="gumi-auth-form" onSubmit={login}>
+      <h3>직원 공실조회 로그인</h3><p>대표가 승인한 직원 계정만 내부 공실자료를 열람할 수 있습니다. 기존 간단등록 비밀번호로는 내부 자료가 열리지 않습니다.</p>
+      <label>직원 이메일<input type="email" autoComplete="username" required value={email} onChange={e=>setEmail(e.target.value)}/></label>
+      <label>비밀번호<input type="password" autoComplete="current-password" required value={password} onChange={e=>setPassword(e.target.value)}/></label>
+      <button type="submit" className="primary-btn" disabled={busy}>{busy?'권한 확인 중':'직원 공실조회 로그인'}</button>
+    </form>}
+    {message&&<p role="status">{message}</p>}
+  </div>;
+}
+
 export default function GumiVacancyImport({ supabase, onReload }) {
   const [session, setSession] = useState(null);
   const [text, setText] = useState('');
