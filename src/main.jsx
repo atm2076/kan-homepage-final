@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { supabase, isSupabaseReady } from './supabaseClient';
-import GumiVacancyImport from './GumiVacancyImport';
+import GumiVacancyImport, { StaffVacancySearch } from './GumiVacancyImport';
 import AIConsultation, { AIConsultationCallout, ViewingRequestsAdmin, openAiConsultation } from './AIConsultation';
 import './styles.css';
 import { publicLegalDisclosures, recoverRentalFacts, normalizeRecordedDirection, normalizeRecordedArea, normalizeMaintenanceText, splitBuildingUse, formatBuildingUse, isMultiFamilyBuildingSale, isOwnerlessMultiFamilySale } from './publicLegalDisclosures.js';
@@ -4683,9 +4683,51 @@ function withAdvertisingChannelTag(tags, channelTag, completed) {
   return currentTags.join(', ');
 }
 
+function OwnerPasswordForm({verifyOwnerSession,onCancel,onChanged}) {
+  const [current,setCurrent]=useState('');
+  const [next,setNext]=useState('');
+  const [confirm,setConfirm]=useState('');
+  const [busy,setBusy]=useState(false);
+  const [message,setMessage]=useState('');
+  async function save(e){
+    e.preventDefault();
+    if(busy)return;
+    if(next!==confirm||next===current||next.length<12||new TextEncoder().encode(next).length>72||!next.trim()){
+      setMessage('기존과 다른 새 비밀번호(12자 이상, 72바이트 이하)를 동일하게 두 번 입력하세요.');return;
+    }
+    setBusy(true);setMessage('');
+    let changed=false;
+    try{
+      const {data,error}=await supabase.auth.getUser();
+      if(error||!data?.user?.email)throw new Error('대표 로그인이 필요합니다.');
+      const user=data.user;
+      const verified=await supabase.auth.signInWithPassword({email:user.email,password:current});
+      if(verified.error||verified.data?.user?.id!==user.id||!await verifyOwnerSession(verified.data.session))throw new Error('현재 비밀번호 또는 대표 권한을 확인해주세요.');
+      const updated=await supabase.auth.updateUser({password:next});
+      if(updated.error||updated.data?.user?.id!==user.id)throw new Error('비밀번호 변경에 실패했습니다. 인증 정책과 비밀번호 조건을 확인해주세요.');
+      changed=true;setCurrent('');setNext('');setConfirm('');
+      const logout=await supabase.auth.signOut({scope:'global'});
+      if(logout.error){await supabase.auth.signOut({scope:'local'});onChanged('변경 완료. 다른 기기 로그아웃은 확인되지 않았습니다. 새 비밀번호로 로그인하세요.');}
+      else onChanged('비밀번호를 변경했습니다. 새 비밀번호로 로그인하세요.');
+    }catch(error){
+      if(changed)onChanged('변경 완료. 로그아웃 여부를 확인하고 새 비밀번호로 로그인하세요.');
+      else {setCurrent('');setMessage(error?.message||'비밀번호 변경 실패');}
+    }finally{setBusy(false);}
+  }
+  return <form className="login-box" onSubmit={save}><h3>대표 비밀번호 변경</h3>
+    <label>현재 비밀번호</label><input type="password" autoComplete="current-password" value={current} onChange={e=>setCurrent(e.target.value)} required disabled={busy}/>
+    <label>새 비밀번호 (12자 이상)</label><input type="password" autoComplete="new-password" value={next} onChange={e=>setNext(e.target.value)} minLength={12} required disabled={busy}/>
+    <label>새 비밀번호 확인</label><input type="password" autoComplete="new-password" value={confirm} onChange={e=>setConfirm(e.target.value)} minLength={12} required disabled={busy}/>
+    <button type="submit" className="primary-btn" disabled={busy}>{busy?'변경 중':'비밀번호 변경'}</button>
+    <button type="button" className="small-btn" onClick={onCancel} disabled={busy}>취소</button><p role="status">{message}</p>
+  </form>;
+}
+
 function AdminModal({ mode, setMode, isAdmin, setIsAdmin, onClose, properties, reload, refreshAdminPublishedProperties }) {
   const [password, setPassword] = useState('');
-  const [ownerEmail, setOwnerEmail] = useState('');
+  const [ownerEmail, setOwnerEmail] = useState(() => { try { return localStorage.getItem('khan_verified_owner_email') || ''; } catch { return ''; } });
+  const [ownerSetup, setOwnerSetup] = useState(false);
+  const [ownerPasswordOpen, setOwnerPasswordOpen] = useState(false);
   const [ownerLoginBusy, setOwnerLoginBusy] = useState(false);
   const [form, setForm] = useState(() => mode === 'staff'
     ? { ...emptyForm, convenienceText: ROOM_STANDARD_OPTIONS.join('\n'), safetyText: '', educationText: '' }
@@ -5428,13 +5470,28 @@ setStaffProperties(data || []);
     if(isAdminMode) {
       if(ownerLoginBusy) return;
       if(!isSupabaseReady) {setStatus('인증 서버에 연결할 수 없습니다.');return;}
-      if(!ownerEmail.trim()||!password) {setStatus('대표 관리자 이메일과 비밀번호를 입력해주세요.');return;}
+      if(!password || (ownerSetup && !ownerEmail.trim())) {setStatus(ownerSetup?'최초 연결 이메일과 비밀번호를 입력해주세요.':'대표 관리자 비밀번호를 입력해주세요.');return;}
       setOwnerLoginBusy(true);
       setStatus('서버에서 대표 권한을 확인하고 있습니다.');
       try {
-        const {data,error}=await supabase.auth.signInWithPassword({email:ownerEmail.trim(),password});
-        if(error) throw new Error('대표 이메일 또는 비밀번호를 확인해주세요.');
-        if(!await verifyOwnerSession(data.session)) throw new Error('대표 관리자 권한이 없습니다.');
+        let session;
+        if(ownerSetup || ownerEmail.trim()) {
+          const {data,error}=await supabase.auth.signInWithPassword({email:ownerEmail.trim(),password});
+          if(error) throw new Error('대표 비밀번호를 확인해주세요. 계정 변경은 계정 연결을 이용하세요.');
+          session=data.session;
+        } else {
+          const response=await fetch('/api/gumi-vacancy-import',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'owner_password_login',password})});
+          const result=await response.json();
+          if(result.code==='owner_login_not_configured') {setOwnerSetup(true);throw new Error('최초 1회 대표 이메일을 연결해주세요. 다음 로그인부터는 비밀번호만 입력합니다.');}
+          if(!response.ok || !result.ok)throw new Error(result.error||'대표 로그인 실패');
+          const {data,error}=await supabase.auth.setSession({access_token:result.access_token,refresh_token:result.refresh_token});
+          if(error)throw new Error('대표 세션 연결 실패');
+          session=data.session;
+        }
+        if(!await verifyOwnerSession(session)) throw new Error('대표 관리자 권한이 없습니다.');
+        const verifiedEmail=session?.user?.email||'';
+        if(verifiedEmail){setOwnerEmail(verifiedEmail);try{localStorage.setItem('khan_verified_owner_email',verifiedEmail);}catch{}}
+        setOwnerSetup(false);
         setCurrentStaff(null);
         setIsAdmin(true);
         setStatus('대표 관리자 통합 로그인이 완료됐습니다.');
@@ -7504,7 +7561,8 @@ if (isStaffMode && currentStaff?.code) {
             <p className="eyebrow">ADMIN</p>
             <h2>매물 관리자</h2>
           </div>
-          {isAdminMode && isAdmin && <button type="button" className="small-btn" onClick={ownerLogout}>대표 로그아웃</button>}
+          {isAdminMode && isAdmin && <button type="button" className="small-btn" onClick={()=>setOwnerPasswordOpen(v=>!v)}>비밀번호 변경</button>}
+          {isAdminMode && isAdmin && <button type="button" className="small-btn" onClick={()=>{setOwnerPasswordOpen(false);ownerLogout();}}>대표 로그아웃</button>}
           <button className="icon-btn" onClick={onClose}>×</button>
         </div>
         {mode && (
@@ -7514,6 +7572,9 @@ if (isStaffMode && currentStaff?.code) {
         )}
 {isAdminMode && (
 <nav className="admin-menu-strip" aria-label="관리자 메뉴">
+  <button type="button" className={`admin-vacancy-entry ${adminView === 'gumi-import' ? 'active' : ''}`} onClick={() => {setOwnerPasswordOpen(false);selectAdminView('gumi-import');}}>
+    칸 공실조회
+  </button>
   <button
     type="button"
     className={isAdminMode && adminView === 'lookup' ? 'active' : ''}
@@ -7555,13 +7616,7 @@ if (isStaffMode && currentStaff?.code) {
     ? ` ${duplicatePropertyGroups.length}`
     : ''}
 </button>
-<button
-  type="button"
-  className={isAdminMode && adminView === 'gumi-import' ? 'active' : ''}
-  onClick={() => selectAdminView('gumi-import')}
->
-  구미공실 가져오기
-</button>
+
 <button
   type="button"
   className={isAdminMode && adminView === 'viewings' ? 'active' : ''}
@@ -7587,6 +7642,13 @@ if (isStaffMode && currentStaff?.code) {
 </nav>
 )}
 
+        {isStaffMode && isAdmin && (
+          <nav className="admin-menu-strip" aria-label="직원 업무 메뉴">
+            <button type="button" className={`admin-vacancy-entry ${staffView==='vacancies'?'active':''}`} onClick={()=>setStaffView('vacancies')}>칸 공실조회</button>
+            <button type="button" className={staffView==='register'?'active':''} onClick={()=>setStaffView('register')}>새 매물 등록</button>
+            <button type="button" className={staffView==='mine'?'active':''} onClick={()=>setStaffView('mine')}>내가 올린 매물</button>
+          </nav>
+        )}
         {!mode ? (
           <div className="mode-choice">
             <button type="button" onClick={() => chooseMode('staff')}>
@@ -7600,7 +7662,7 @@ if (isStaffMode && currentStaff?.code) {
           </div>
         ) : !isAdmin ? (
              <form className="login-box" onSubmit={login}>
-            {!isStaffMode && <><label>대표 관리자 이메일</label><input type="email" autoComplete="username" value={ownerEmail} onChange={e=>setOwnerEmail(e.target.value)} placeholder="등록된 대표 관리자 이메일" required /></>}
+            {!isStaffMode && ownerSetup && <><label>대표 계정 이메일 (최초 1회 연결)</label><input type="email" autoComplete="username" value={ownerEmail} onChange={e=>setOwnerEmail(e.target.value)} placeholder="등록된 대표 관리자 이메일" required /></>}
             <label>{isStaffMode ? '직원용 비밀번호' : '대표 관리자 비밀번호'}</label>
 
             {isStaffMode && (
@@ -7628,19 +7690,25 @@ if (isStaffMode && currentStaff?.code) {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="비밀번호 입력"
+              autoComplete="current-password"
             />
 
             <button className="primary-btn" type="submit" disabled={ownerLoginBusy}>
               {isStaffMode ? '직원용 관리자 들어가기' : ownerLoginBusy ? '대표 권한 확인 중' : '대표 관리자 통합 로그인'}
             </button>
 
+            {!isStaffMode && <button type="button" className="small-btn" disabled={ownerLoginBusy} onClick={()=>{setOwnerSetup(v=>!v);setStatus('');}}>{ownerSetup?'비밀번호만 입력':'계정 연결 / 변경'}</button>}
             <p className="status-text">
               {status || '접속 권한을 확인합니다. 관리자 비밀번호를 입력해주세요.'}
             </p>
           </form>
+        ) : isAdminMode && ownerPasswordOpen ? (
+          <OwnerPasswordForm verifyOwnerSession={verifyOwnerSession} onCancel={()=>setOwnerPasswordOpen(false)} onChanged={message=>{setOwnerPasswordOpen(false);setIsAdmin(false);setStatus(message);}} />
         ) : (
           <div className={`admin-grid simple-admin-grid admin-view-${isAdminMode ? adminView : 'staff-mode'}`}>
-            {isAdminMode && adminView === 'gumi-import' ? (
+            {isStaffMode && staffView === 'vacancies' ? (
+              <StaffVacancySearch supabase={supabase} />
+            ) : isAdminMode && adminView === 'gumi-import' ? (
               <GumiVacancyImport supabase={supabase} onReload={reload} />
             ) : isAdminMode && adminView === 'viewings' ? (
               <ViewingRequestsAdmin supabase={supabase} onCount={setViewingRequestCount} />

@@ -1,4 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
+import { parseGemiWorkbook } from '../lib/gemiWorkbook.js';
+import { parseDongjinWorkbook } from '../lib/dongjinWorkbook.js';
 
 const MAX_CHUNK_RECORDS = 1000;
 const MAX_REQUEST_BYTES = 2_500_000;
@@ -37,8 +39,10 @@ async function requireImportAdmin(req, service) {
     .map((value) => value.trim().toLowerCase())
     .filter(Boolean);
   const allowed = ['admin', 'owner'].includes(role) || allowlist.includes(String(user.email || '').toLowerCase());
-  if (!allowed) return { error: '구미공실 import 관리자 권한이 없습니다.', status: 403 };
-  return { user };
+  const action = String(req.body?.action || '');
+  const staffRead = role === 'staff' && ['check_vacancy_session','search_vacancies','gemi_xlsx_list'].includes(action);
+  if (!allowed && !staffRead) return { error: '공실조회 또는 대표 관리자 권한이 없습니다.', status: 403 };
+  return { user, access: allowed ? 'owner' : 'staff' };
 }
 
 
@@ -120,6 +124,32 @@ export default async function handler(req, res) {
     });
   }
 
+  // Password-only login for a single explicitly configured owner account.
+  // Supabase Auth enforces its normal password and rate-limit policy.
+  if (req.body?.action === 'owner_password_login') {
+    const allowed = [...new Set(String(process.env.GUMI_IMPORT_ADMIN_EMAILS || '').split(',').map(v=>v.trim().toLowerCase()).filter(Boolean))];
+    const email = String(process.env.OWNER_LOGIN_EMAIL || (allowed.length === 1 ? allowed[0] : '')).trim().toLowerCase();
+    const password = req.body.password;
+    const key = process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY;
+    const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || 'https://ipjppmhyxfrbocfquwos.supabase.co';
+    if (!email || !key) return send(res,503,{ok:false,code:'owner_login_not_configured',error:'대표 계정 설정이 필요합니다.'});
+    if (typeof password !== 'string' || !password || password.length > 256) return send(res,400,{ok:false,error:'비밀번호를 입력해주세요.'});
+    try {
+      const client = createClient(url,key,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}});
+      const {data,error} = await client.auth.signInWithPassword({email,password});
+      if (error || !data?.session || !data?.user) return send(res,error?.status===429?429:401,{ok:false,error:'비밀번호를 확인해주세요. 반복 실패 시 잠시 후 다시 시도하세요.'});
+      const user=data.user;
+      const role=String(user.app_metadata?.role||'').toLowerCase();
+      if (!['admin','owner'].includes(role) && !allowed.includes(String(user.email||'').toLowerCase())) {
+        await client.auth.signOut({scope:'local'});
+        return send(res,403,{ok:false,error:'대표 관리자 권한이 없습니다.'});
+      }
+      return send(res,200,{ok:true,access_token:data.session.access_token,refresh_token:data.session.refresh_token});
+    } catch {
+      return send(res,503,{ok:false,error:'인증 서버 연결에 실패했습니다. 다시 시도해주세요.'});
+    }
+  }
+
   const auth = await requireImportAdmin(req, service);
   if (auth.error) return send(res, auth.status, { ok: false, error: auth.error });
 
@@ -127,9 +157,90 @@ export default async function handler(req, res) {
   const action = String(body.action || '');
 
   try {
+    if (action === 'check_vacancy_session') {
+      return send(res,200,{ok:true,authorized:true,access:auth.access});
+    }
     if (action === 'check_admin_session') {
       return send(res, 200, {ok:true, authorized:true});
     }
+    if (action === 'gemi_xlsx_preview' || action === 'gemi_xlsx_save') {
+      const provider=body.provider||'gemi';
+      if(!['gemi','dongjin'].includes(provider))return send(res,400,{ok:false,error:'업체 확인 필요'});
+      const input=body.base64;
+      const documentDate=String(body.documentDate||'');
+      if(body.authorized!==true||typeof input!=='string'||input.length>2_000_000||!/^[A-Za-z0-9+/]+={0,2}$/u.test(input)||!/^20\d{2}-\d{2}-\d{2}$/u.test(documentDate))
+        return send(res,400,{ok:false,error:'자료 사용 권한, 파일 및 날짜를 확인해주세요.'});
+      let parsed;
+      try{parsed=(provider==='dongjin'?parseDongjinWorkbook:parseGemiWorkbook)(Buffer.from(input,'base64'));}catch{return send(res,422,{ok:false,error:'공실표 형식 또는 파일 오류. 기존 자료는 유지됩니다.'});}
+      const summary={rawCount:parsed.rawCount,duplicates:parsed.duplicates,count:parsed.rows.length,sheetCounts:parsed.sheetCounts};
+      if(action==='gemi_xlsx_preview')return send(res,200,{ok:true,...summary});
+      const id=provider==='dongjin'?'dongjin-xls':'gemi-xlsx';
+      const {data:old,error:readError}=await service.from('khan_vacancy_snapshots').select('rows,last_attempt_at,source_document_date').eq('provider_id',id).maybeSingle();
+      if(readError)throw readError;
+      if(old?.source_document_date&&documentDate<old.source_document_date)return send(res,409,{ok:false,error:'기존 자료보다 오래된 파일입니다.'});
+      if(old?.rows?.length&&parsed.rows.length<old.rows.length*0.85)return send(res,409,{ok:false,error:'자료 건수가 15% 이상 감소했습니다. 기존 자료를 유지합니다.'});
+      const now=new Date().toISOString();
+      const data={provider_id:id,provider_name:provider==='dongjin'?'동진주택관리':'개미주택관리',rows:parsed.rows,source_document_date:documentDate,last_success_at:now,last_attempt_at:now,last_error:null};
+      const write=old?service.from('khan_vacancy_snapshots').update(data).eq('provider_id',id).eq('last_attempt_at',old.last_attempt_at):service.from('khan_vacancy_snapshots').insert(data);
+      const saved=await write.select('provider_id');
+      if(saved.error||!saved.data?.length)return send(res,409,{ok:false,error:'저장 실패 또는 다른 갱신 작업 진행 중. 기존 자료를 확인해주세요.'});
+      return send(res,200,{ok:true,...summary});
+    }
+    if (action === 'gemi_xlsx_list') {
+      const provider=body.provider||'gemi';
+      if(!['gemi','dongjin'].includes(provider))return send(res,400,{ok:false,error:'업체 확인 필요'});
+      const {data,error}=await service.from('khan_vacancy_snapshots').select('rows,last_success_at,source_document_date').eq('provider_id',provider==='dongjin'?'dongjin-xls':'gemi-xlsx').maybeSingle();
+      if(error)throw error;
+      const text=String(body.keyword||'').trim().slice(0,100);
+      const region=String(body.region||'').trim().slice(0,50);
+      const type=String(body.type||'').trim().slice(0,30);
+      const page=Number(body.page||0),size=50;
+      if(!Number.isInteger(page)||page<0||page>1000)return send(res,400,{ok:false,error:'페이지 오류'});
+      const all=data?.rows||[];
+      const rows=all.filter(r=>(!region||r.sheets.includes(region)||r.address.includes(region))&&(!type||r.type.includes(type))&&(!text||[r.building,r.address,r.roadAddress,r.unit].some(v=>v.includes(text))));
+      return send(res,200,{ok:true,total:all.length,count:rows.length,rows:rows.slice(page*size,(page+1)*size),regions:[...new Set(all.flatMap(r=>r.sheets))],page,pageSize:size,date:data?.source_document_date||null,lastSuccess:data?.last_success_at||null});
+    }
+
+    if (action === 'search_vacancies') {
+      // This is a read-only authenticated staff or owner operation. Source availability is not a physical vacancy confirmation.
+      const address = String(body.address ?? '').trim().replace(/^(?:경상북도|경북)\s*/u, '').replace(/^구미시\s*/u, '').trim();
+      const building = String(body.building ?? '').trim();
+      const type = String(body.type ?? '');
+      const condition = String(body.condition ?? '');
+      const state = String(body.state ?? 'active');
+      const sorts = { recent: ['last_seen_at', false], rent: ['rent_amount', true], deposit: ['deposit_amount', true] };
+      const sort = String(body.sort ?? 'recent');
+      const page = Number(body.page ?? 0);
+      const maxRent = body.maxRent === '' || body.maxRent == null ? null : Number(body.maxRent);
+      const maxDeposit = body.maxDeposit === '' || body.maxDeposit == null ? null : Number(body.maxDeposit);
+      const allowedMoney = value => value === null || (Number.isFinite(value) && value >= 0 && value <= 100000000);
+      if (address.length > 100 || !/^[\p{L}\p{N}\s-]*$/u.test(address)
+        || building.length > 100 || !/^[\p{L}\p{N}\s()-]*$/u.test(building)
+        || !['', '원룸', '미니투룸', '투룸', '쓰리룸', '주인세대', '상가', '아파트'].includes(type)
+        || !['','신축'].includes(condition)
+        || !['active','missing','unavailable','expired','all'].includes(state)
+        || !Object.hasOwn(sorts, sort) || !Number.isInteger(page) || page < 0 || page > 1000
+        || !allowedMoney(maxRent) || !allowedMoney(maxDeposit)) {
+        return send(res, 400, {ok:false,error:'검색 조건을 확인해주세요.'});
+      }
+      const pageSize = 40;
+      let query = service.from('property_sources')
+        .select('id,property_id,source_type,normalized_address,normalized_unit,source_property_type,deposit_amount,rent_amount,management_fee_amount,source_status,source_registered_at,last_seen_at,properties!inner(id,listing_number,address,building_name,building_condition,real_unit,availability_status,status,review_state)', {count:'exact'})
+        .eq('source_type','gumi_vacancy');
+      if (state !== 'all') query = query.eq('source_status', state);
+      if (address) query = query.ilike('normalized_address', '%' + address + '%');
+      if (building) query = query.ilike('properties.building_name','%' + building + '%');
+      if (type) query = query.eq('source_property_type',type);
+      if (condition === '신축') query = query.eq('properties.building_condition','신축');
+      if (maxRent !== null) query = query.lte('rent_amount',maxRent);
+      if (maxDeposit !== null) query = query.lte('deposit_amount',maxDeposit);
+      const [field, ascending] = sorts[sort];
+      const {data,error,count} = await query.order(field,{ascending,nullsFirst:false})
+        .order('id',{ascending:true}).range(page*pageSize,(page+1)*pageSize-1);
+      if (error) throw error;
+      return send(res,200,{ok:true,rows:data||[],count:count??0,page,pageSize});
+    }
+
     if (action === 'create_batch') {
       const { data, error } = await service.rpc('gumi_create_import_batch', { p_user_id: auth.user.id });
       if (error) throw error;
