@@ -120,6 +120,32 @@ export default async function handler(req, res) {
     });
   }
 
+  // Password-only login for a single explicitly configured owner account.
+  // Supabase Auth enforces its normal password and rate-limit policy.
+  if (req.body?.action === 'owner_password_login') {
+    const allowed = [...new Set(String(process.env.GUMI_IMPORT_ADMIN_EMAILS || '').split(',').map(v=>v.trim().toLowerCase()).filter(Boolean))];
+    const email = String(process.env.OWNER_LOGIN_EMAIL || (allowed.length === 1 ? allowed[0] : '')).trim().toLowerCase();
+    const password = req.body.password;
+    const key = process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY;
+    const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || 'https://ipjppmhyxfrbocfquwos.supabase.co';
+    if (!email || !key) return send(res,503,{ok:false,code:'owner_login_not_configured',error:'대표 계정 설정이 필요합니다.'});
+    if (typeof password !== 'string' || !password || password.length > 256) return send(res,400,{ok:false,error:'비밀번호를 입력해주세요.'});
+    try {
+      const client = createClient(url,key,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}});
+      const {data,error} = await client.auth.signInWithPassword({email,password});
+      if (error || !data?.session || !data?.user) return send(res,error?.status===429?429:401,{ok:false,error:'비밀번호를 확인해주세요. 반복 실패 시 잠시 후 다시 시도하세요.'});
+      const user=data.user;
+      const role=String(user.app_metadata?.role||'').toLowerCase();
+      if (!['admin','owner'].includes(role) && !allowed.includes(String(user.email||'').toLowerCase())) {
+        await client.auth.signOut({scope:'local'});
+        return send(res,403,{ok:false,error:'대표 관리자 권한이 없습니다.'});
+      }
+      return send(res,200,{ok:true,access_token:data.session.access_token,refresh_token:data.session.refresh_token});
+    } catch {
+      return send(res,503,{ok:false,error:'인증 서버 연결에 실패했습니다. 다시 시도해주세요.'});
+    }
+  }
+
   const auth = await requireImportAdmin(req, service);
   if (auth.error) return send(res, auth.status, { ok: false, error: auth.error });
 
