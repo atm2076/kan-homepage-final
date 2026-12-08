@@ -118,6 +118,16 @@ export default function AIConsultation() {
     } finally { setBusy(false); }
   }
 
+  async function checkViewingStatus() {
+    if (!conversation || busy) return;
+    setBusy(true);
+    try {
+      const result = await post({action:'viewing_status', ...conversation});
+      setMessages(items => [...items, {role:'assistant',content:result.reply}]);
+    } catch (error) { setMessages(items => [...items,{role:'assistant',content:error.message}]); }
+    finally { setBusy(false); }
+  }
+
   function reset() {
     sessionStorage.removeItem(STORAGE_KEY);
     setConversation(null);
@@ -157,6 +167,7 @@ export default function AIConsultation() {
         <div ref={endRef} />
       </div>
       <form onSubmit={submit}><input value={input} onChange={(event) => setInput(event.target.value)} maxLength={1000} placeholder="예: 진평동 미니투룸 추천해 줘" aria-label="AI에게 자유롭게 질문하기" /><button disabled={busy}>전송</button></form>
+      <button type="button" disabled={!conversation || busy} onClick={checkViewingStatus}>방보기 신청 상태 확인</button>
       <button type="button" className="ai-new-chat" onClick={reset}>새 상담 시작</button>
     </aside>}
   </>;
@@ -189,9 +200,12 @@ export function ViewingRequestsAdmin({ supabase, onCount }) {
   }
 
   async function update(id, staffStatus) {
+    const item = items.find(row => row.id === id);
+    const selfViewingConfirmed = staffStatus === 'confirmed' && item?.customer_conditions?.viewingMode === 'self_requested';
+    if (selfViewingConfirmed && !window.confirm('임대인 동의, 실제 공실 여부, 고객 본인 확인, 방문 시간 및 출입 방법을 모두 확인했습니까?')) return;
     setBusy(true);
     try {
-      await call({ action: 'admin_update_viewing_request', requestId: id, staffStatus });
+      await call({ action: 'admin_update_viewing_request', requestId: id, staffStatus, selfViewingConfirmed });
       await load();
     } catch (error) { setMessage(error.message); setBusy(false); }
   }

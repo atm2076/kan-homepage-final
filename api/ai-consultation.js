@@ -144,6 +144,17 @@ export default async function handler(req, res) {
       if (action === 'admin_update_viewing_request') {
         const allowed = ['contacted', 'confirmed', 'completed', 'cancelled'];
         if (!allowed.includes(body.staffStatus)) return send(res, 400, { ok: false, error: '허용되지 않는 상태입니다.' });
+        if (body.staffStatus === 'confirmed') {
+          const { data: existing, error: readError } = await service.from('viewing_requests').select('property_id,customer_conditions,staff_status').eq('id', body.requestId).maybeSingle();
+          if (readError) throw readError;
+          if (!existing) return send(res, 404, { ok: false, error: '방보기 요청을 찾지 못했습니다.' });
+          if (existing.customer_conditions?.viewingMode === 'self_requested' && body.selfViewingConfirmed !== true) {
+            return send(res, 400, { ok: false, error: '셀프 방보기는 임대인 동의, 실제 공실, 본인 확인 및 방문 시간을 담당자가 확인해야 합니다.' });
+          }
+          if (!await getPublicPropertyById(service, existing.property_id)) {
+            return send(res, 409, { ok: false, error: '공개 공실 상태를 다시 확인해 주세요.' });
+          }
+        }
         const { data, error } = await service.from('viewing_requests')
           .update({ staff_status: body.staffStatus, assigned_to: admin.id, updated_at: new Date().toISOString() })
           .eq('id', body.requestId).select('id,staff_status').single();
@@ -182,6 +193,19 @@ export default async function handler(req, res) {
       return send(res, 200, { ok: true, conversationId: conversation.id, accessToken, reply });
     }
 
+    if (action === 'viewing_status') {
+      const conversation = await loadConversation(service, body.conversationId, body.accessToken);
+      if (!conversation || conversation.status === 'closed') return send(res, 401, { ok: false, error: '유효하지 않은 상담입니다.' });
+      const id = conversation.context?.viewingRequestId;
+      if (!id) return send(res, 200, { ok: true, reply: '이 상담에서 접수한 방보기 요청이 없습니다.' });
+      const { data: request, error } = await service.from('viewing_requests').select('property_id,desired_date,desired_time,staff_status,customer_conditions').eq('id', id).eq('conversation_id', conversation.id).maybeSingle();
+      if (error) throw error;
+      if (!request) return send(res, 200, { ok: true, reply: '이 상담의 방보기 요청을 확인하지 못했습니다.' });
+      const selfRequested = request.customer_conditions?.viewingMode === 'self_requested';
+      let reply = ({new:'요청 접수 · 담당자 확인 대기',contacted:'담당자가 연락 또는 확인 중입니다.',confirmed:selfRequested?'일정 확인 완료 · 담당자가 별도로 안내한 출입 방법과 승인 조건을 따라 주세요. 이 화면만으로는 출입할 수 없습니다.':'방보기 일정이 확정되었습니다. 담당자의 안내를 따라 주세요.',completed:'방보기 완료',cancelled:'방보기 취소'})[request.staff_status] || '담당자 확인 필요';
+      if (request.staff_status === 'confirmed' && !await getPublicPropertyById(service, request.property_id)) reply = '매물 상태가 변경되었습니다. 출입하지 말고 담당자에게 확인해 주세요.';
+      return send(res, 200, { ok: true, reply: `${reply}\n희망일시: ${request.desired_date} ${String(request.desired_time).slice(0,5)}` });
+    }
     if (action === 'history') {
       const conversation = await loadConversation(service, body.conversationId, body.accessToken);
       if (!conversation || conversation.status === 'closed') return send(res, 401, { ok: false, error: '유효하지 않은 상담입니다.' });
@@ -253,7 +277,7 @@ export default async function handler(req, res) {
         (isPropertyQuestion(message) && (!mentionsSearchTarget || listingNumbers.length > 0))
         || Boolean(selectedRecommendation && /이\s*방|해당\s*방/u.test(message))
       );
-      if (comparisonRequested || questionRequested || listingNumbers.length) {
+      if (!context.awaitingField && (comparisonRequested || questionRequested || listingNumbers.length)) {
         const numbered = await getPublicPropertiesByNumbers(service, listingNumbers);
         const numberedMap = new Map(numbered.map((property) => [Number(property.listing_number), property]));
         const ordered = listingNumbers.map((number) => numberedMap.get(number)).filter(Boolean);

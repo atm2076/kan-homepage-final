@@ -44,7 +44,11 @@ assert(formatRecommendations(snapshot).includes('사진 준비중'));
 assert.equal(formatRecommendations([]), '현재 등록된 매물에서는 조건에 맞는 방이 없습니다. 보증금이나 월세 범위를 넓히거나 인근 지역도 함께 찾아볼까요?');
 assert.equal(parsePhone('010-1234-5678'), '01012345678');
 assert.equal(parseDesiredDate('오늘 6시', new Date('2026-08-08T03:00:00Z')), '2026-08-08');
+assert.equal(parseDesiredDate('오늘', new Date('2026-08-08T16:00:00Z')), '2026-08-09');
+assert.equal(parseDesiredDate('2월 30일', new Date('2026-08-08T03:00:00Z')), null);
 assert.equal(parseDesiredTime('오후 6시'), '18:00');
+assert.equal(parseDesiredTime('오후 25시'), null);
+assert.equal(parseDesiredTime('오후 6시 90분'), null);
 assert.equal(parseDesiredTime('오늘 6시에 볼래요'), '18:00');
 assert.deepEqual(Object.keys(toAiPublicProperty(rows[0])).includes('owner_phone'), false);
 

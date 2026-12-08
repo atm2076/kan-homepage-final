@@ -4787,6 +4787,7 @@ const [buildingLedgerSearching, setBuildingLedgerSearching] = useState(false);
     }
   });
   const lookupInputRef = useRef(null);
+  const lookupRequestRef = useRef(0);
   const staffPassword = import.meta.env.VITE_STAFF_PASSWORD || ['0', '0', '0', '0'].join('');
   const isStaffMode = mode === 'staff';
   const isAdminMode = mode === 'admin';
@@ -5362,6 +5363,7 @@ function selectAdminView(nextView) {
   window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
 }
 async function lookupPropertyByNumber(value) {
+  const requestId = ++lookupRequestRef.current;
   setLookupResult(null);
   setLookupSearched(false);
   setLookupSubmittedNumber('');
@@ -5390,9 +5392,10 @@ async function lookupPropertyByNumber(value) {
     });
     const result = await response.json();
     if (!response.ok || !result.ok) throw new Error(result.error || '매물 검색에 실패했습니다.');
+    if (requestId !== lookupRequestRef.current) return;
     matchedProperty = result.property;
   } catch (error) {
-    setStatus(error.message || '매물 조회 오류');
+    if (requestId === lookupRequestRef.current) setStatus(error.message || '매물 조회 오류');
     return;
   }
   setLookupResult(matchedProperty);
