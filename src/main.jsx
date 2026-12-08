@@ -7560,7 +7560,7 @@ if (isStaffMode && currentStaff?.code) {
   className={isAdminMode && adminView === 'gumi-import' ? 'active' : ''}
   onClick={() => selectAdminView('gumi-import')}
 >
-  구미공실 가져오기
+  칸 공실조회
 </button>
 <button
   type="button"
