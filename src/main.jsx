@@ -4298,6 +4298,8 @@ const infoRows = isSaleProperty
               <a className="primary-btn" href={`tel:${OFFICE.phone}`}>전화상담</a>
               <a className="secondary-btn" href={`sms:${OFFICE.phone}?body=${inquiryBody}`}>문자문의</a>
               <button className="secondary-btn" type="button" onClick={() => openAiConsultation(property.id)}>이 매물 AI에게 문의</button>
+              {/^(월세|전세|반전세|임대|단기임대|단기)$/u.test(String(property.trade_type || '').trim()) && <button className="primary-btn" type="button" onClick={() => openAiConsultation(property.id, 'self_requested')}>혼자 방보기 신청</button>}
+              <button className="secondary-btn" type="button" onClick={() => openAiConsultation(property.id, 'status')}>방보기 진행 확인</button>
             </div>
           </section>
           
@@ -4787,6 +4789,7 @@ const [buildingLedgerSearching, setBuildingLedgerSearching] = useState(false);
     }
   });
   const lookupInputRef = useRef(null);
+  const lookupRequestRef = useRef(0);
   const staffPassword = import.meta.env.VITE_STAFF_PASSWORD || ['0', '0', '0', '0'].join('');
   const isStaffMode = mode === 'staff';
   const isAdminMode = mode === 'admin';
@@ -5361,7 +5364,8 @@ function selectAdminView(nextView) {
   url.hash = viewHashes[nextView] || viewHashes.register;
   window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
 }
-function lookupPropertyByNumber(value) {
+async function lookupPropertyByNumber(value) {
+  const requestId = ++lookupRequestRef.current;
   setLookupResult(null);
   setLookupSearched(false);
   setLookupSubmittedNumber('');
@@ -5374,12 +5378,28 @@ function lookupPropertyByNumber(value) {
     return;
   }
 
-  const matchedProperty = /^\d+$/.test(normalizedNumber)
-    ? (properties || []).find(
-        (property) => getPublicPropertyNumber(property) === String(Number(normalizedNumber))
-      ) || null
-    : null;
-
+  if (!/^[1-9]\d{2,6}$/u.test(normalizedNumber)) {
+    setLookupSearched(true);
+    setLookupSubmittedNumber(normalizedNumber);
+    return;
+  }
+  let matchedProperty = null;
+  try {
+    const { data } = await supabase.auth.getSession();
+    const token = data?.session?.access_token;
+    if (!token) throw new Error('대표 관리자 재로그인이 필요합니다.');
+    const response = await fetch('/api/ai-consultation', {
+      method: 'POST', headers: {'Content-Type':'application/json', Authorization: `Bearer ${token}`},
+      body: JSON.stringify({action:'admin_lookup_property', listingNumber: normalizedNumber})
+    });
+    const result = await response.json();
+    if (!response.ok || !result.ok) throw new Error(result.error || '매물 검색에 실패했습니다.');
+    if (requestId !== lookupRequestRef.current) return;
+    matchedProperty = result.property;
+  } catch (error) {
+    if (requestId === lookupRequestRef.current) setStatus(error.message || '매물 조회 오류');
+    return;
+  }
   setLookupResult(matchedProperty);
   setLookupSearched(true);
   setLookupSubmittedNumber(normalizedNumber);

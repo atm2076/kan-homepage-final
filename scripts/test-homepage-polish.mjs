@@ -43,8 +43,8 @@ assert(main.includes("label=\"생활권\""));
 assert(main.includes("{(isAdminMode || isStaffMode) && (\n    <SelectableOptionGroup\n      label=\"옵션/편의\""));
 assert(main.includes("{(isAdminMode || isStaffMode) && (\n    <SelectableOptionGroup\n      label=\"안전시설\""));
 assert(main.includes("{(isAdminMode || isStaffMode) && (\n    <SelectableOptionGroup\n      label=\"생활권\""));
-assert(main.includes("mode === 'staff'\n    ? { ...emptyForm, convenienceText: '', safetyText: '', educationText: '' }"));
-assert(main.includes("...(isStaffMode ? { convenienceText: '', safetyText: '', educationText: '' } : {})"));
+assert(main.includes("mode === 'staff'\n    ? { ...emptyForm, convenienceText: ROOM_STANDARD_OPTIONS.join('\\n'), safetyText: '', educationText: '' }"));
+assert(main.includes("...(isStaffMode ? { convenienceText: ROOM_STANDARD_OPTIONS.join('\\n'), safetyText: '', educationText: '' } : {})"));
 assert(main.includes("aria-pressed={selected.includes(option)}"));
 assert(main.includes("...linesToArray(form.convenienceText)"));
 

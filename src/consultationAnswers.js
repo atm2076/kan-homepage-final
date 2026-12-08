@@ -1,7 +1,13 @@
 // AI 상담은 공개 매물에 등록된 사실만 고객에게 설명합니다.
 export function extractListingNumbers(message) {
-  const matches = [...String(message || '').matchAll(/(?:매물\s*번호\s*[:：]?\s*(\d{3,7})|(\d{3,7})\s*번)/gu)];
+  const text = String(message || '').trim();
+  if (/^[1-9]\d{2,6}$/u.test(text)) return [Number(text)];
+  const matches = [...text.matchAll(/(?:매물\s*번호\s*[:：]?\s*(\d{3,7})|(\d{3,7})\s*번)/gu)];
   return [...new Set(matches.map((match) => Number(match[1] || match[2])).filter(Number.isFinite))].slice(0, 2);
+}
+
+export function isSelfViewingRequest(message) {
+  return /(?:혼자(?:서)?|셀프|비대면|무인)\s*(?:방\s*보|방문|관람|안내|예약)|(?:직원\s*없이)\s*(?:방|보|방문)|혼자(?:서)?\s*보고\s*싶/u.test(String(message || ''));
 }
 
 function shown(value) {

@@ -26,8 +26,8 @@ async function post(payload, token) {
   }
 }
 
-export function openAiConsultation(propertyId = null) {
-  window.dispatchEvent(new CustomEvent('kan:ai-open', { detail: { propertyId } }));
+export function openAiConsultation(propertyId = null, mode = null) {
+  window.dispatchEvent(new CustomEvent('kan:ai-open', { detail: { propertyId, mode } }));
 }
 
 export default function AIConsultation() {
@@ -44,7 +44,16 @@ export default function AIConsultation() {
   useEffect(() => {
     const listener = (event) => {
       setOpen(true);
-      if (event.detail?.propertyId) start(event.detail.propertyId, true);
+      if (event.detail?.mode === 'status') {
+        if (conversation && conversation.propertyId === event.detail.propertyId) checkViewingStatus();
+        else setMessages([{role:'assistant',content:'이 기기의 해당 매물 상담 기록이 없습니다. 기존 상담 또는 담당자에게 확인해 주세요.'}]);
+      }
+      else if (event.detail?.propertyId) {
+        if (conversation?.propertyId === event.detail.propertyId) {
+          if (event.detail.mode === 'self_requested') submit(null, '혼자 방보기 예약');
+          else if (!messages.length) restore();
+        } else start(event.detail.propertyId, true, event.detail.mode);
+      }
       else if (!conversation && !startingRef.current) start();
       else if (conversation && !messages.length) restore();
     };
@@ -59,14 +68,14 @@ export default function AIConsultation() {
     }
   }, [messages, open]);
 
-  async function start(propertyId = null, force = false) {
+  async function start(propertyId = null, force = false, mode = null) {
     if (conversation && !force) return conversation;
     if (startingRef.current) return null;
     startingRef.current = true;
     setBusy(true);
     try {
-      const result = await post({ action: 'start', propertyId });
-      const next = { conversationId: result.conversationId, accessToken: result.accessToken };
+      const result = await post({ action: 'start', propertyId, mode });
+      const next = { conversationId: result.conversationId, accessToken: result.accessToken, propertyId };
       sessionStorage.setItem(STORAGE_KEY, JSON.stringify(next));
       setConversation(next);
       setMessages([{ role: 'assistant', content: result.reply }]);
@@ -100,9 +109,9 @@ export default function AIConsultation() {
     else if (conversation && !messages.length) await restore();
   }
 
-  async function submit(event) {
-    event.preventDefault();
-    const message = input.trim();
+  async function submit(event, explicitMessage = null) {
+    event?.preventDefault();
+    const message = (explicitMessage ?? input).trim();
     if (!message || busy) return;
     let active = conversation;
     if (!active) active = await start();
@@ -116,6 +125,26 @@ export default function AIConsultation() {
     } catch (error) {
       setMessages((items) => [...items, { role: 'assistant', content: error.message }]);
     } finally { setBusy(false); }
+  }
+
+  async function checkViewingStatus() {
+    if (!conversation || busy) return;
+    setBusy(true);
+    try {
+      const result = await post({action:'viewing_status', ...conversation});
+      setMessages(items => [...items, {role:'assistant',content:result.reply}]);
+    } catch (error) { setMessages(items => [...items,{role:'assistant',content:error.message}]); }
+    finally { setBusy(false); }
+  }
+
+  async function sendViewingOutcome(outcome) {
+    if (!conversation || busy) return;
+    setBusy(true);
+    try {
+      const result = await post({action:'viewing_outcome', ...conversation, outcome});
+      setMessages(items => [...items,{role:'assistant',content:result.reply}]);
+    } catch (error) { setMessages(items => [...items,{role:'assistant',content:error.message}]); }
+    finally { setBusy(false); }
   }
 
   function reset() {
@@ -135,7 +164,7 @@ export default function AIConsultation() {
           ? <div key={`${message.role}-${index}`} className={`ai-message ${message.role}`}>
             <p>{message.content.split('\n').filter((line) => !line.trim().startsWith('/#/listing/')).join('\n')}</p>
             <div style={{ display: 'grid', gap: 10, marginTop: 10 }}>
-              {message.recommendations.map((recommendation) => <a key={recommendation.propertyId} href={recommendation.detailUrl} style={{ display: 'grid', gridTemplateColumns: '88px 1fr', gap: 10, padding: 10, border: '1px solid #ddd', borderRadius: 10, color: 'inherit', textDecoration: 'none' }}>
+              {message.recommendations.map((recommendation) => <div key={recommendation.propertyId}><a href={recommendation.detailUrl} style={{ display: 'grid', gridTemplateColumns: '88px 1fr', gap: 10, padding: 10, border: '1px solid #ddd', borderRadius: 10, color: 'inherit', textDecoration: 'none' }}>
                 {recommendation.photoUrls?.[0]
                   ? <img src={recommendation.photoUrls[0]} alt={recommendation.title || `매물번호 ${recommendation.listingNumber}`} style={{ width: 88, height: 88, objectFit: 'cover', borderRadius: 8 }} />
                   : <span style={{ width: 88, height: 88, display: 'grid', placeItems: 'center', borderRadius: 8, background: '#f1f1f1' }}>사진 준비중</span>}
@@ -146,7 +175,10 @@ export default function AIConsultation() {
                   보증금 {recommendation.deposit || '-'} / 월세 {recommendation.rent || '-'}<br />
                   관리비 {recommendation.maintenanceFee || '-'}
                 </span>
-              </a>)}
+              </a><div style={{display:'flex',gap:8,flexWrap:'wrap',marginTop:6}}>
+                <button type="button" disabled={busy} onClick={() => submit(null, `매물번호 ${recommendation.listingNumber} 방보기 예약`)}>직원 안내 요청</button>
+                <button type="button" disabled={busy} onClick={() => submit(null, `매물번호 ${recommendation.listingNumber} 혼자 방보기 예약`)}>혼자 방보기 요청</button>
+              </div></div>)}
             </div>
           </div>
           : <p key={`${message.role}-${index}`} className={`ai-message ${message.role}`}>{message.content}</p>)}
@@ -154,6 +186,11 @@ export default function AIConsultation() {
         <div ref={endRef} />
       </div>
       <form onSubmit={submit}><input value={input} onChange={(event) => setInput(event.target.value)} maxLength={1000} placeholder="예: 진평동 미니투룸 추천해 줘" aria-label="AI에게 자유롭게 질문하기" /><button disabled={busy}>전송</button></form>
+      <div style={{display:'flex',gap:6,flexWrap:'wrap',padding:8}}>
+        <button type="button" disabled={!conversation || busy} onClick={checkViewingStatus}>방보기 신청 상태 확인</button>
+        <button type="button" disabled={!conversation || busy} onClick={() => sendViewingOutcome('viewed')}>방보기 완료</button>
+        <button type="button" disabled={!conversation || busy} onClick={() => sendViewingOutcome('contract_interest')}>이 방 계약 상담 신청</button>
+      </div>
       <button type="button" className="ai-new-chat" onClick={reset}>새 상담 시작</button>
     </aside>}
   </>;
@@ -186,9 +223,12 @@ export function ViewingRequestsAdmin({ supabase, onCount }) {
   }
 
   async function update(id, staffStatus) {
+    const item = items.find(row => row.id === id);
+    const selfViewingConfirmed = staffStatus === 'confirmed' && item?.customer_conditions?.viewingMode === 'self_requested';
+    if (selfViewingConfirmed && !window.confirm('임대인 동의, 실제 공실 여부, 고객 본인 확인, 방문 시간 및 출입 방법을 모두 확인했습니까?')) return;
     setBusy(true);
     try {
-      await call({ action: 'admin_update_viewing_request', requestId: id, staffStatus });
+      await call({ action: 'admin_update_viewing_request', requestId: id, staffStatus, selfViewingConfirmed });
       await load();
     } catch (error) { setMessage(error.message); setBusy(false); }
   }
@@ -196,6 +236,6 @@ export function ViewingRequestsAdmin({ supabase, onCount }) {
   useEffect(() => { load(); }, []);
 
   return <section className="viewing-admin"><div className="viewing-admin-head"><h3>방보기 요청</h3><button type="button" onClick={load} disabled={busy}>새로고침</button></div><p>{message}</p>
-    {items.map((item) => <article key={item.id}><div><strong>{item.customer_name} · {item.customer_phone}</strong><p>{item.desired_date} {String(item.desired_time).slice(0, 5)} · 매물번호 {item.properties?.listing_number || '-'}</p><p>{item.properties?.address || ''}</p><small>{item.consultation_summary}</small></div><select value={item.staff_status} onChange={(event) => update(item.id, event.target.value)} disabled={busy}><option value="new">신규</option><option value="contacted">연락함</option><option value="confirmed">일정확정</option><option value="completed">완료</option><option value="cancelled">취소</option></select></article>)}
+    {items.map((item) => <article key={item.id}><div><strong>{item.customer_name} · {item.customer_phone}</strong><p>{item.desired_date} {String(item.desired_time).slice(0, 5)} · 매물번호 {item.properties?.listing_number || '-'}</p><p>{item.properties?.address || ''}</p>{item.customer_conditions?.viewingMode === 'self_requested' && <p><strong>셀프 방보기 희망 · 임대인 동의와 공실 확인 후 연락</strong></p>}{item.customer_conditions?.viewingOutcome === 'contract_interest' && <p><strong>계약 상담 희망 · 중개사 권리관계·계약조건 확인 및 설명 필요</strong></p>}{item.customer_conditions?.viewingOutcome === 'viewed' && <p>고객이 방보기 완료를 알렸습니다.</p>}<small>{item.consultation_summary}</small></div><select value={item.staff_status} onChange={(event) => update(item.id, event.target.value)} disabled={busy}><option value="new">신규</option><option value="contacted">연락함</option><option value="confirmed">일정확정</option><option value="completed">완료</option><option value="cancelled">취소</option></select></article>)}
   </section>;
 }

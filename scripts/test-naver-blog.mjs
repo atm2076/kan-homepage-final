@@ -1,12 +1,12 @@
 import fs from 'node:fs';
-import { recoverRentalFacts, normalizeRecordedArea, normalizeRecordedDirection } from '../src/publicLegalDisclosures.js';
+import { recoverRentalFacts, normalizeRecordedArea, normalizeRecordedDirection, formatBuildingUse, normalizeMaintenanceText, isMultiFamilyBuildingSale, isOwnerlessMultiFamilySale, publicLegalDisclosures, splitBuildingUse } from '../src/publicLegalDisclosures.js';
 
 const source = fs.readFileSync(new URL('../src/main.jsx', import.meta.url), 'utf8');
 const start = source.indexOf('function normalizeBlogText');
 const end = source.indexOf('async function copyAdvertisementText', start);
 if (start < 0 || end < 0) throw new Error('네이버 블로그 생성 함수 범위를 찾지 못했습니다.');
 
-const factory = new Function('OFFICE', 'recoverRentalFacts', 'normalizeRecordedArea', 'normalizeRecordedDirection', `
+const factory = new Function('OFFICE', 'recoverRentalFacts', 'normalizeRecordedArea', 'normalizeRecordedDirection', 'formatBuildingUse', 'normalizeMaintenanceText', 'isMultiFamilyBuildingSale', 'isOwnerlessMultiFamilySale', 'publicLegalDisclosures', 'splitBuildingUse', `
   function cleanBlogBodyStart(text) { return String(text || '').trimStart(); }
   ${source.slice(start, end)}
   return { buildNaverBlogAd, renderNaverBlogHtml };
@@ -17,7 +17,7 @@ const { buildNaverBlogAd, renderNaverBlogHtml } = factory({
   broker: '테스트 중개사',
   address: '테스트 주소',
   regNo: '테스트 등록번호'
-}, recoverRentalFacts, normalizeRecordedArea, normalizeRecordedDirection);
+}, recoverRentalFacts, normalizeRecordedArea, normalizeRecordedDirection, formatBuildingUse, normalizeMaintenanceText, isMultiFamilyBuildingSale, isOwnerlessMultiFamilySale, publicLegalDisclosures, splitBuildingUse);
 
 const fixtures = [
   {

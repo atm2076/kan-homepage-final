@@ -163,20 +163,26 @@ export function parsePhone(message) {
 
 export function parseDesiredDate(message, now = new Date()) {
   const text = String(message || '');
-  const date = new Date(now);
-  if (/내일/u.test(text)) date.setDate(date.getDate() + 1);
+  // 한국 표준시 기준으로 날짜를 계산합니다 (서버 UTC 환경에서도 동일).
+  const date = new Date(new Date(now).getTime() + 9 * 60 * 60 * 1000);
+  if (/내일/u.test(text)) date.setUTCDate(date.getUTCDate() + 1);
   else if (!/오늘/u.test(text)) {
     const match = text.match(/(?:(\d{4})[.-])?(\d{1,2})[./월]\s*(\d{1,2})일?/u);
     if (!match) return null;
-    date.setFullYear(match[1] ? Number(match[1]) : date.getFullYear(), Number(match[2]) - 1, Number(match[3]));
+    const year = match[1] ? Number(match[1]) : date.getUTCFullYear();
+    const month = Number(match[2]), day = Number(match[3]);
+    date.setUTCFullYear(year, month - 1, day);
+    if (date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return null;
   }
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}-${String(date.getUTCDate()).padStart(2, '0')}`;
 }
 
 export function parseDesiredTime(message) {
   const match = String(message || '').match(/(?:(오전|오후)\s*)?(\d{1,2})\s*시(?:\s*(\d{1,2})\s*분)?/u);
   if (!match) return null;
   let hour = Number(match[2]);
+  const minute = Number(match[3] || 0);
+  if (minute > 59 || hour > 23 || (match[1] && (hour < 1 || hour > 12))) return null;
   if (match[1] === '오후' && hour < 12) hour += 12;
   if (match[1] === '오전' && hour === 12) hour = 0;
   if (!match[1] && hour >= 1 && hour <= 7) hour += 12;
