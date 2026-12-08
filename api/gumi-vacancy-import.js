@@ -39,8 +39,10 @@ async function requireImportAdmin(req, service) {
     .map((value) => value.trim().toLowerCase())
     .filter(Boolean);
   const allowed = ['admin', 'owner'].includes(role) || allowlist.includes(String(user.email || '').toLowerCase());
-  if (!allowed) return { error: '구미공실 import 관리자 권한이 없습니다.', status: 403 };
-  return { user };
+  const action = String(req.body?.action || '');
+  const staffRead = role === 'staff' && ['check_vacancy_session','search_vacancies','gemi_xlsx_list'].includes(action);
+  if (!allowed && !staffRead) return { error: '공실조회 또는 대표 관리자 권한이 없습니다.', status: 403 };
+  return { user, access: allowed ? 'owner' : 'staff' };
 }
 
 
@@ -155,6 +157,9 @@ export default async function handler(req, res) {
   const action = String(body.action || '');
 
   try {
+    if (action === 'check_vacancy_session') {
+      return send(res,200,{ok:true,authorized:true,access:auth.access});
+    }
     if (action === 'check_admin_session') {
       return send(res, 200, {ok:true, authorized:true});
     }
@@ -197,7 +202,7 @@ export default async function handler(req, res) {
     }
 
     if (action === 'search_vacancies') {
-      // This is a read-only owner operation. Source availability is not a physical vacancy confirmation.
+      // This is a read-only authenticated staff or owner operation. Source availability is not a physical vacancy confirmation.
       const address = String(body.address ?? '').trim().replace(/^(?:경상북도|경북)\s*/u, '').replace(/^구미시\s*/u, '').trim();
       const building = String(body.building ?? '').trim();
       const type = String(body.type ?? '');
