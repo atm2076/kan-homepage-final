@@ -172,6 +172,11 @@ export default async function handler(req, res) {
     }
 
     if (action === 'start') {
+      const selfRequested = body.mode === 'self_requested';
+      const initialProperty = body.propertyId ? await getPublicPropertyById(service, body.propertyId) : null;
+      if (selfRequested && (!initialProperty || !/^(월세|전세|반전세|임대|단기임대|단기)$/u.test(String(initialProperty.trade_type || '').trim()))) {
+        return send(res, 409, {ok:false,error:'셀프 방보기 신청이 가능한 공개 임대 매물을 확인할 수 없습니다.'});
+      }
       const accessToken = crypto.randomBytes(32).toString('base64url');
       const context = { conditions: {}, selectedPropertyId: null, awaitingField: null };
       const { data: conversation, error } = await service.from('ai_conversations')
@@ -187,12 +192,33 @@ export default async function handler(req, res) {
           context.selectedPropertyId = property.id;
           context.selectedPropertySnapshot = recommendationSnapshot([toAiPublicProperty(property)])[0];
           reply = `매물번호 ${property.listing_number} 상담을 시작할게요. 궁금한 점이나 방보기 희망 날짜를 말씀해주세요.`;
+          if (selfRequested) {
+            context.viewingMode = 'self_requested';
+            context.awaitingField = 'desired_date';
+            reply = `매물번호 ${property.listing_number} 혼자 방보기 신청입니다. 임대인 동의와 본인 확인 후 방문이 가능합니다. 방문을 원하는 날짜를 알려주세요.`;
+          }
         }
       }
       await saveAssistant(service, conversation.id, reply, context);
       return send(res, 200, { ok: true, conversationId: conversation.id, accessToken, reply });
     }
 
+    if (action === 'viewing_outcome') {
+      const conversation = await loadConversation(service, body.conversationId, body.accessToken);
+      if (!conversation || conversation.status === 'closed') return send(res, 401, {ok:false,error:'유효하지 않은 상담입니다.'});
+      const id = conversation.context?.viewingRequestId;
+      if (!id || !['viewed','contract_interest'].includes(body.outcome)) return send(res, 400, {ok:false,error:'먼저 방보기 신청과 일정 확인을 완료해 주세요.'});
+      const {data:request,error:readError} = await service.from('viewing_requests').select('id,property_id,staff_status,customer_conditions,updated_at').eq('id',id).eq('conversation_id',conversation.id).maybeSingle();
+      if (readError) throw readError;
+      if (!request || !['confirmed','completed'].includes(request.staff_status)) return send(res,409,{ok:false,error:'담당자의 방문 승인이 아직 확인되지 않았습니다.'});
+      if (body.outcome === 'contract_interest' && !await getPublicPropertyById(service,request.property_id)) return send(res,409,{ok:false,error:'매물 상태가 변경되었습니다. 담당자에게 확인해 주세요.'});
+      const previous = request.customer_conditions || {};
+      const outcome = previous.viewingOutcome === 'contract_interest' ? 'contract_interest' : body.outcome;
+      const {data:updated,error} = await service.from('viewing_requests').update({customer_conditions:{...previous,viewingOutcome:outcome,viewingOutcomeAt:new Date().toISOString()},updated_at:new Date().toISOString()}).eq('id',id).eq('conversation_id',conversation.id).eq('updated_at',request.updated_at).select('id').maybeSingle();
+      if (error) throw error;
+      if (!updated) return send(res,409,{ok:false,error:'요청 상태가 변경되었습니다. 다시 확인해 주세요.'});
+      return send(res,200,{ok:true,reply:outcome==='contract_interest'?'계약 상담 희망이 담당자에게 접수되었습니다. 계약 확정은 아닙니다. 중개사가 권리관계, 임대인, 계약조건 및 법정 확인·설명을 진행합니다.':'방보기 완료가 담당자에게 전달되었습니다. 마음에 드시면 계약 상담 신청을 눌러 주세요.'});
+    }
     if (action === 'viewing_status') {
       const conversation = await loadConversation(service, body.conversationId, body.accessToken);
       if (!conversation || conversation.status === 'closed') return send(res, 401, { ok: false, error: '유효하지 않은 상담입니다.' });
@@ -236,7 +262,7 @@ export default async function handler(req, res) {
         safetyIdentifier: tokenHash(conversation.id).slice(0, 32)
       };
       let llmIntent = null;
-      try { llmIntent = await interpretConsultationMessage(llmOptions); } catch (error) {
+      try { if (!context.awaitingField && !parsePhone(message)) llmIntent = await interpretConsultationMessage(llmOptions); } catch (error) {
         console.warn('consultation llm unavailable', { stage: 'intent', code: error?.message || 'unknown' });
         llmIntent = null;
       }
@@ -340,6 +366,12 @@ export default async function handler(req, res) {
           const reply = '선택한 매물의 공개 공실 상태가 변경되었습니다. 다른 매물을 선택해 주세요.';
           await saveAssistant(service, conversation.id, reply, context);
           return send(res, 200, { ok: true, reply });
+        }
+        if (context.viewingMode === 'self_requested' && !/^(월세|전세|반전세|임대|단기임대|단기)$/u.test(String(available.trade_type || '').trim())) {
+          context.awaitingField = null;
+          const reply = '셀프 방보기는 임대 매물만 신청 가능합니다. 담당자에게 문의해 주세요.';
+          await saveAssistant(service, conversation.id, reply, context);
+          return send(res,200,{ok:true,reply});
         }
         context.selectedPropertySnapshot = makeSnapshot(available);
         const [field, question] = nextViewingQuestion(context);

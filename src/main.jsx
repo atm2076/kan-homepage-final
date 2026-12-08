@@ -4298,6 +4298,8 @@ const infoRows = isSaleProperty
               <a className="primary-btn" href={`tel:${OFFICE.phone}`}>전화상담</a>
               <a className="secondary-btn" href={`sms:${OFFICE.phone}?body=${inquiryBody}`}>문자문의</a>
               <button className="secondary-btn" type="button" onClick={() => openAiConsultation(property.id)}>이 매물 AI에게 문의</button>
+              {/^(월세|전세|반전세|임대|단기임대|단기)$/u.test(String(property.trade_type || '').trim()) && <button className="primary-btn" type="button" onClick={() => openAiConsultation(property.id, 'self_requested')}>혼자 방보기 신청</button>}
+              <button className="secondary-btn" type="button" onClick={() => openAiConsultation(property.id, 'status')}>방보기 진행 확인</button>
             </div>
           </section>
           
