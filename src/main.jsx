@@ -1424,7 +1424,43 @@ function getSaleCardPrimaryPrice(property = {}) {
     saleDisplay
   };
 }
+
+const AD_AREAS = ['전체','인의동','인동','진평동','구평동','황상동','옥계동','산동','석적','북삼','사곡동','봉곡동','형곡동','송정동'];
+const AD_TYPES = ['전체','원룸','미니투룸','투룸','쓰리룸 이상','아파트','상가/사무실','다가구매매','원룸건물매매','토지'];
+function readAdSearch() {
+  const p=new URLSearchParams(window.location.search);
+  const source=p.get('ad')||p.get('utm_source')||'';
+  if(!['naver','daangn','instagram','facebook','google','qr','blog','direct'].includes(source)) return null;
+  const area=AD_AREAS.includes(p.get('area'))?p.get('area'):'전체';
+  const type=AD_TYPES.includes(p.get('type'))?p.get('type'):'전체';
+  const mode=p.get('mode')==='sale'||['다가구매매','원룸건물매매','토지'].includes(type)?'sale':'rent';
+  const rent=['20','30','40','50','60','80','100'].includes(p.get('rent'))?p.get('rent'):'';
+  return {area,type,mode,rent};
+}
+function AdQuickSearch({initial,count,loading,onApply}) {
+  const [area,setArea]=useState(initial?.area||'전체');
+  const [type,setType]=useState(initial?.type||'전체');
+  const [mode,setMode]=useState(initial?.mode||'rent');
+  const [rent,setRent]=useState(initial?.rent||'');
+  const [applied,setApplied]=useState(Boolean(initial));
+  const selectStyle={display:'block',width:'100%',minHeight:44,padding:8,border:'1px solid #b9c8d4',borderRadius:8,background:'white',color:'#172737'};
+  const inquiry=[area==='전체'?'구미·칠곡':area,type==='전체'?'':type,mode==='sale'?'매매':'임대',mode==='rent'&&rent?'월세 '+rent+'만원 이하':'','매물 문의합니다.'].filter(Boolean).join(' ');
+  return <section aria-label="광고 손님 빠른 매물 찾기" style={{maxWidth:1000,margin:'16px auto',padding:16,border:'1px solid #dbe5eb',borderRadius:14,background:'#f4f8fb',color:'#172737'}}>
+    <h2 style={{fontSize:'1.35rem',margin:'0 0 6px'}}>원하는 방, 빠르게 찾기</h2><p>회원가입 없이 지역과 조건을 선택하세요.</p>
+    <form onSubmit={e=>{e.preventDefault();onApply({area,type,mode,rent});setApplied(true);}} style={{display:'grid',gap:10,gridTemplateColumns:'repeat(auto-fit,minmax(135px,1fr))',alignItems:'end'}}>
+      <label>거래 종류<select style={selectStyle} value={mode} onChange={e=>{setMode(e.target.value);setType('전체');}}><option value="rent">방 임대</option><option value="sale">부동산 매매</option></select></label>
+      <label>지역<select style={selectStyle} value={area} onChange={e=>setArea(e.target.value)}>{AD_AREAS.map(a=><option key={a}>{a}</option>)}</select></label>
+      <label>매물 유형<select style={selectStyle} value={type} onChange={e=>setType(e.target.value)}>{AD_TYPES.filter(t=>mode==='sale'?['전체','아파트','상가/사무실','다가구매매','원룸건물매매','토지'].includes(t):!['다가구매매','원룸건물매매','토지'].includes(t)).map(t=><option key={t}>{t}</option>)}</select></label>
+      {mode==='rent'&&<label>월세 상한(만원)<select style={selectStyle} value={rent} onChange={e=>setRent(e.target.value)}><option value="">제한 없음</option>{['20','30','40','50','60','80','100'].map(n=><option key={n} value={n}>{n}만원 이하</option>)}</select></label>}
+      <button type="submit" style={{minHeight:46,border:0,borderRadius:8,background:'#0f506f',color:'white',fontWeight:700}}>조건에 맞는 매물 보기</button>
+    </form>
+    <p aria-live="polite">{loading?'공개 매물을 불러오는 중입니다.':applied?'검색 결과 '+count+'건 · 공실 여부는 재확인해 주세요.':'공개 매물을 조건별로 찾아보세요.'}</p>
+    <div style={{display:'flex',gap:10,flexWrap:'wrap'}}><a className="primary-btn" href={'tel:'+OFFICE.phone}>전화 상담</a><a className="secondary-btn" style={{color:'#0f506f',background:'white'}} href={'sms:'+OFFICE.phone+'?body='+encodeURIComponent(inquiry)}>조건을 문자로 문의</a><a href="#properties">매물 목록으로 이동</a></div>
+  </section>;
+}
+
 function App() {
+  const adSearch=useMemo(readAdSearch,[]);
   const getCustomerListingId = () => {
     const match = window.location.pathname.match(/^\/listing\/([^/]+)\/?$/);
     if (!match) return '';
@@ -1461,10 +1497,10 @@ if (currentHash.startsWith('/staff')) return 'staff';
   const pendingScrollRef = useRef(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [keyword, setKeyword] = useState('');
-  const [dealMode, setDealMode] = useState(DEAL_MODES.RENT);
-  const [category, setCategory] = useState('전체');
-  const [filters, setFilters] = useState(defaultFilters);
+  const [keyword, setKeyword] = useState(adSearch && adSearch.area!=='전체'?adSearch.area:'');
+  const [dealMode, setDealMode] = useState(adSearch?.mode||DEAL_MODES.RENT);
+  const [category, setCategory] = useState(adSearch?.type||'전체');
+  const [filters, setFilters] = useState(()=>adSearch?{...defaultFilters,trade:adSearch.mode==='sale'?'매매':'전체',rentMax:adSearch.mode==='rent'?adSearch.rent:''}:defaultFilters);
   const [filterSheetOpen, setFilterSheetOpen] = useState(false);
   const [adminOpen, setAdminOpen] = useState(Boolean(queryMode));
   const [portalMode, setPortalMode] = useState(queryMode);
@@ -1919,6 +1955,7 @@ async function handleQuickDeleteProperty(property) {
   isAdminRoute={isAdminRoute}
   onOpenAdmin={() => setAdminOpen(true)}
 />
+     {!isAdminRoute && <AdQuickSearch initial={adSearch} count={filteredProperties.length} loading={loading} onApply={({area,type,mode,rent})=>{setKeyword(area==='전체'?'':area);setCategory(type);setDealMode(mode);setFilters({...defaultFilters,trade:mode==='sale'?'매매':'전체',rentMax:mode==='rent'?rent:''});setCustomerPage(1);requestAnimationFrame(()=>document.getElementById('properties')?.scrollIntoView({behavior:'smooth',block:'start'}));}} />}
      <Hero
        properties={filteredProperties}
   keyword={keyword}
