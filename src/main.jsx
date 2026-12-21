@@ -1916,7 +1916,7 @@ async function handleQuickDeleteProperty(property) {
           )}
         </main>
         <Footer />
-        <AIConsultation />
+        <AIConsultation currentPropertyId={listingId || activeCustomerDetailProperty?.id || null} />
       </div>
     );
   }

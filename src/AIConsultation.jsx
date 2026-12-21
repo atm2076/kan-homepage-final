@@ -30,7 +30,7 @@ export function openAiConsultation(propertyId = null) {
   window.dispatchEvent(new CustomEvent('kan:ai-open', { detail: { propertyId } }));
 }
 
-export default function AIConsultation() {
+export default function AIConsultation({ currentPropertyId = null } = {}) {
   const [open, setOpen] = useState(false);
   const [conversation, setConversation] = useState(() => {
     try { return JSON.parse(sessionStorage.getItem(STORAGE_KEY) || 'null'); } catch { return null; }
@@ -44,13 +44,14 @@ export default function AIConsultation() {
   useEffect(() => {
     const listener = (event) => {
       setOpen(true);
-      if (event.detail?.propertyId) start(event.detail.propertyId, true);
-      else if (!conversation && !startingRef.current) start();
+      const propertyId = event.detail?.propertyId || currentPropertyId;
+      if (propertyId && conversation?.contextPropertyId !== propertyId) start(propertyId, true);
+      else if (!conversation && !startingRef.current) start(propertyId);
       else if (conversation && !messages.length) restore();
     };
     window.addEventListener('kan:ai-open', listener);
     return () => window.removeEventListener('kan:ai-open', listener);
-  }, [conversation, messages.length]);
+  }, [conversation, messages.length, currentPropertyId]);
 
   useEffect(() => {
     if (open) {
@@ -66,7 +67,7 @@ export default function AIConsultation() {
     setBusy(true);
     try {
       const result = await post({ action: 'start', propertyId });
-      const next = { conversationId: result.conversationId, accessToken: result.accessToken };
+      const next = { conversationId: result.conversationId, accessToken: result.accessToken, contextPropertyId: propertyId };
       sessionStorage.setItem(STORAGE_KEY, JSON.stringify(next));
       setConversation(next);
       setMessages([{ role: 'assistant', content: result.reply }]);
@@ -96,7 +97,8 @@ export default function AIConsultation() {
     const nextOpen = !open;
     setOpen(nextOpen);
     if (!nextOpen) return;
-    if (!conversation && !startingRef.current) await start();
+    if (currentPropertyId && conversation?.contextPropertyId !== currentPropertyId) await start(currentPropertyId, true);
+    else if (!conversation && !startingRef.current) await start(currentPropertyId);
     else if (conversation && !messages.length) await restore();
   }
 
@@ -105,7 +107,8 @@ export default function AIConsultation() {
     const message = input.trim();
     if (!message || busy) return;
     let active = conversation;
-    if (!active) active = await start();
+    if (currentPropertyId && active?.contextPropertyId !== currentPropertyId) active = await start(currentPropertyId, true);
+    else if (!active) active = await start(currentPropertyId);
     if (!active) return;
     setInput('');
     setMessages((items) => [...items, { role: 'customer', content: message }]);
@@ -122,7 +125,7 @@ export default function AIConsultation() {
     sessionStorage.removeItem(STORAGE_KEY);
     setConversation(null);
     setMessages([]);
-    if (!startingRef.current) start(null, true);
+    if (!startingRef.current) start(currentPropertyId, true);
   }
 
   return <>
@@ -153,7 +156,7 @@ export default function AIConsultation() {
         {busy && <p className="ai-message assistant">확인 중입니다…</p>}
         <div ref={endRef} />
       </div>
-      <form onSubmit={submit}><input value={input} onChange={(event) => setInput(event.target.value)} maxLength={1000} placeholder="예: 진평동 미니투룸 추천해 줘" aria-label="AI에게 자유롭게 질문하기" /><button disabled={busy}>전송</button></form>
+      <form onSubmit={submit}><input value={input} onChange={(event) => setInput(event.target.value)} maxLength={1000} placeholder={currentPropertyId ? "예: 이 방의 장점은?" : "예: 진평동 미니투룸 추천해 줘"} aria-label="AI에게 자유롭게 질문하기" /><button disabled={busy}>전송</button></form>
       <button type="button" className="ai-new-chat" onClick={reset}>새 상담 시작</button>
     </aside>}
   </>;
