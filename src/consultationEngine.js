@@ -6,7 +6,7 @@ const PRIVATE_KEYS = new Set([
 export const AI_PUBLIC_PROPERTY_FIELDS = [
   'id', 'listing_number', 'listing_type', 'title', 'category', 'property_type', 'trade_type',
   'address', 'deposit', 'rent', 'maintenance_fee', 'area', 'floor_info', 'direction', 'parking',
-  'move_in', 'summary', 'description', 'photos', 'availability_status', 'status', 'ad_visibility',
+  'move_in', 'summary', 'description', 'photos', 'convenience', 'maintenance_includes', 'elevator', 'room_bath', 'sale_price', 'availability_status', 'status', 'ad_visibility',
   'review_state', 'updated_at'
 ];
 
@@ -131,6 +131,12 @@ export function recommendationSnapshot(properties) {
     rent: property.rent,
     maintenanceFee: property.maintenance_fee,
     propertyType: property.property_type || property.category,
+    tradeType: property.trade_type,
+    salePrice: property.sale_price,
+    convenience: property.convenience,
+    maintenanceIncludes: property.maintenance_includes,
+    elevator: property.elevator,
+    roomBath: property.room_bath,
     area: property.area,
     floorInfo: property.floor_info,
     direction: property.direction,

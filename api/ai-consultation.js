@@ -11,10 +11,10 @@ import {
   toAiPublicProperty
 } from '../src/consultationEngine.js';
 import { interpretConsultationMessage } from '../src/llmConsultation.js';
-import { compareProperties, describeProperty, extractListingNumbers, isPropertyQuestion } from '../src/consultationAnswers.js';
+import { compareProperties, describeProperty, extractListingNumbers, shouldDescribeProperty } from '../src/consultationAnswers.js';
 
 const MAX_MESSAGE_LENGTH = 1000;
-const PUBLIC_SELECT = 'id,listing_number,listing_type,title,category,property_type,trade_type,address,deposit,rent,maintenance_fee,area,floor_info,direction,parking,move_in,summary,description,photos,availability_status,status,ad_visibility,review_state,updated_at';
+const PUBLIC_SELECT = 'id,listing_number,listing_type,title,category,property_type,trade_type,address,deposit,rent,maintenance_fee,area,floor_info,direction,parking,move_in,summary,description,photos,convenience,maintenance_includes,elevator,room_bath,sale_price,availability_status,status,ad_visibility,review_state,updated_at';
 
 function send(res, status, payload) {
   res.setHeader('Cache-Control', 'no-store');
@@ -155,20 +155,20 @@ export default async function handler(req, res) {
 
     if (action === 'start') {
       const accessToken = crypto.randomBytes(32).toString('base64url');
-      const context = { conditions: {}, selectedPropertyId: body.propertyId || null, awaitingField: null };
+      const context = { conditions: {}, selectedPropertyId: null, awaitingField: null };
       const { data: conversation, error } = await service.from('ai_conversations')
         .insert({ channel: 'web', access_token_hash: tokenHash(accessToken), context })
         .select('id,status').single();
       if (error) throw error;
       let reply = '안녕하세요. 현재 등록된 공실 중에서 조건에 맞는 매물을 찾아드릴게요. 원하시는 지역을 알려주세요.';
       if (body.propertyId) {
-        const { data: property } = await service.from('properties').select(PUBLIC_SELECT)
-          .eq('id', body.propertyId).eq('status', 'published').eq('availability_status', 'active')
-          .eq('ad_visibility', '공개').eq('review_state', 'approved').maybeSingle();
+        const property = await getPublicPropertyById(service, body.propertyId);
         if (property) {
           context.selectedPropertyId = property.id;
           context.selectedPropertySnapshot = recommendationSnapshot([toAiPublicProperty(property)])[0];
           reply = `매물번호 ${property.listing_number} 상담을 시작할게요. 궁금한 점이나 방보기 희망 날짜를 말씀해주세요.`;
+        } else {
+          reply = '현재 공개가 종료되었거나 확인 중인 매물입니다. 다른 매물의 조건을 알려주시면 찾아드릴게요.';
         }
       }
       await saveAssistant(service, conversation.id, reply, context);
@@ -197,6 +197,11 @@ export default async function handler(req, res) {
       if (!conversation || conversation.status === 'closed') return send(res, 401, { ok: false, error: '유효하지 않은 상담입니다.' });
       await addMessage(service, conversation.id, 'customer', message);
       const context = { ...(conversation.context || {}) };
+      const listingNumbers = extractListingNumbers(message);
+      const comparisonRequested = /비교|차이|어느\s*(방|쪽).*좋/u.test(message);
+      const newSearchTerms = extractConsultationConditions(message, {});
+      const mentionsSearchTarget = Boolean(newSearchTerms.region || newSearchTerms.propertyType);
+      const directQuestion = shouldDescribeProperty(message, { hasSelectedProperty: Boolean(context.selectedPropertyId), mentionsSearchTarget, hasListingNumbers: listingNumbers.length > 0 });
       const llmOptions = {
         apiKey: process.env.OPENAI_API_KEY,
         model: process.env.OPENAI_CONSULTATION_MODEL || 'gpt-5.4-nano',
@@ -205,7 +210,9 @@ export default async function handler(req, res) {
         safetyIdentifier: tokenHash(conversation.id).slice(0, 32)
       };
       let llmIntent = null;
-      try { llmIntent = await interpretConsultationMessage(llmOptions); } catch (error) {
+      try {
+        if (!directQuestion && !comparisonRequested && !listingNumbers.length) llmIntent = await interpretConsultationMessage(llmOptions);
+      } catch (error) {
         console.warn('consultation llm unavailable', { stage: 'intent', code: error?.message || 'unknown' });
         llmIntent = null;
       }
@@ -232,17 +239,10 @@ export default async function handler(req, res) {
         }
       }
 
-      // 매물번호 직접 질문, 비교, 직전 추천 매물의 장점 등은 금액 입력 없이 응답합니다.
-      const listingNumbers = extractListingNumbers(message);
-      const comparisonRequested = /비교|차이|어느\s*(방|쪽).*좋/u.test(message);
-      // 새 매물 검색에 포함된 '월세/주차/사진'은 설명 질문으로 오인하지 않습니다.
-      const freshSearch = /추천|찾아|보여\s*줘|있어\s*요|있나|더\s*싼|저렴|다른\s*방|조건.*방/u.test(message);
-      const newSearchTerms = extractConsultationConditions(message, {});
-      const mentionsSearchTarget = Boolean(newSearchTerms.region || newSearchTerms.propertyType);
-      const questionRequested = !freshSearch && (
-        (isPropertyQuestion(message) && (!mentionsSearchTarget || listingNumbers.length > 0))
-        || Boolean(selectedRecommendation && /이\s*방|해당\s*방/u.test(message))
-      );
+      // 상세 매물에 대한 질문은 지역/가격 검색보다 우선합니다.
+      const questionRequested = directQuestion || Boolean(selectedRecommendation && shouldDescribeProperty(message, {
+        hasSelectedProperty: true, mentionsSearchTarget, hasListingNumbers: listingNumbers.length > 0
+      }));
       if (comparisonRequested || questionRequested || listingNumbers.length) {
         const numbered = await getPublicPropertiesByNumbers(service, listingNumbers);
         const numberedMap = new Map(numbered.map((property) => [Number(property.listing_number), property]));
@@ -275,7 +275,9 @@ export default async function handler(req, res) {
         if (listingNumbers.length || questionRequested) {
           const reply = listingNumbers.length
             ? '요청하신 매물번호는 현재 공개 중인 공실에서 확인되지 않습니다. 번호를 확인하거나 다른 매물을 추천받아 보세요.'
-            : '설명할 매물을 먼저 선택해 주세요. 매물번호를 입력하거나 지역과 방 종류를 말씀하시면 추천해 드립니다.';
+            : context.selectedPropertyId
+              ? '선택하신 매물은 현재 공개가 종료되었거나 확인 중입니다. 다른 매물을 찾아드릴까요?'
+              : '설명할 매물을 먼저 선택해 주세요. 매물번호를 입력하거나 지역과 방 종류를 말씀하시면 추천해 드립니다.';
           await saveAssistant(service, conversation.id, reply, context);
           return send(res, 200, { ok: true, reply });
         }

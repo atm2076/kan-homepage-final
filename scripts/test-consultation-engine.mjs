@@ -37,6 +37,14 @@ assert(results.every(assertNoPrivatePropertyFields));
 assert(!JSON.stringify(results).includes('010-secret'));
 const snapshot = recommendationSnapshot(results);
 assert.deepEqual(snapshot[0].photoUrls, ['n.jpg']);
+const publicFacts = recommendationSnapshot([toAiPublicProperty({ ...rows[0], trade_type: '월세',
+  convenience: ['냉장고'], maintenance_includes: '수도요금', elevator: '있음', room_bath: '방 1 / 욕실 1' })])[0];
+assert.deepEqual(publicFacts.convenience, ['냉장고']);
+assert.equal(publicFacts.maintenanceIncludes, '수도요금');
+assert.equal(publicFacts.tradeType, '월세');
+assert.equal(publicFacts.elevator, '있음');
+assert(!JSON.stringify(publicFacts).includes('010-secret'));
+assert(!JSON.stringify(publicFacts).includes('1234'));
 assert.equal(snapshot[1].propertyId, 'quick-photo');
 assert.equal(snapshot.find((item) => item.recommendationNumber === 2).propertyId, 'quick-photo');
 assert.equal(parseRecommendationNumber('2번 보고 싶어요'), 2);
