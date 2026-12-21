@@ -25,6 +25,16 @@ assert.equal(
 
 const main = readFileSync(new URL('../src/main.jsx', import.meta.url), 'utf8');
 assert(!main.includes('useState(sampleProperties)'));
+// Removed listings and genuine fetch errors must be distinguished for customers.
+assert(main.includes('setDetailError(LISTING_UNAVAILABLE_MESSAGE)'));
+assert(main.includes('setDetailError(LISTING_LOAD_ERROR_MESSAGE)'));
+assert(main.includes('다른 매물 보기'));
+assert(!main.includes('<ErrorNotice message={detailError} />'));
+// Keep owner authentication intact; never re-enable browser-only staff passwords.
+assert(main.includes('직원용 매물 등록 일시 중단'));
+assert(!main.includes('VITE_STAFF_PASSWORD'));
+assert(main.includes('supabase.auth.signInWithPassword'));
+assert(main.includes('verifyOwnerSession(data.session)'));
 assert(main.includes('const rawList = data || [];'));
 assert(main.includes('import.meta.env.DEV && canManageAll ? sampleProperties : []'));
 assert(main.includes("blog: 'https://blog.naver.com/atm750'"));
@@ -43,8 +53,8 @@ assert(main.includes("label=\"생활권\""));
 assert(main.includes("{(isAdminMode || isStaffMode) && (\n    <SelectableOptionGroup\n      label=\"옵션/편의\""));
 assert(main.includes("{(isAdminMode || isStaffMode) && (\n    <SelectableOptionGroup\n      label=\"안전시설\""));
 assert(main.includes("{(isAdminMode || isStaffMode) && (\n    <SelectableOptionGroup\n      label=\"생활권\""));
-assert(main.includes("mode === 'staff'\n    ? { ...emptyForm, convenienceText: '', safetyText: '', educationText: '' }"));
-assert(main.includes("...(isStaffMode ? { convenienceText: '', safetyText: '', educationText: '' } : {})"));
+assert(main.includes("mode === 'staff'\n    ? { ...emptyForm, convenienceText: ROOM_STANDARD_OPTIONS.join('\\n'), safetyText: '', educationText: '' }"));
+assert(main.includes("...(isStaffMode ? { convenienceText: ROOM_STANDARD_OPTIONS.join('\\n'), safetyText: '', educationText: '' } : {})"));
 assert(main.includes("aria-pressed={selected.includes(option)}"));
 assert(main.includes("...linesToArray(form.convenienceText)"));
 
@@ -52,7 +62,7 @@ assert(main.includes("...linesToArray(form.convenienceText)"));
 assert(main.includes('<h4>매물 상세설명</h4>'));
 assert(main.includes('label="매물 상세설명 (고객 공개용)"'));
 assert(main.includes("onChange={(value) => updateField('description', value)}"));
-assert(main.includes("const saveForm = isStaffMode\n      ? {\n          ...form,"));
+assert(main.includes("const saveForm = isStaffMode\n      ? {\n          ...sourceForm,"));
 assert(main.includes("<TextLines value={property.description}"));
 
 
