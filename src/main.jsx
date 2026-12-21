@@ -9,6 +9,9 @@ import { publicLegalDisclosures, recoverRentalFacts, normalizeRecordedDirection,
 // 직원 등록 화면은 변경 전 한 화면 간단등록 양식으로 고정합니다.
 // 10단계 위저드는 기록으로 남겨두되 직원에게 표시하지 않습니다.
 const STAFF_REGISTRATION_CLASSIC = true;
+const STAFF_ACCESS_PAUSED_MESSAGE = '보안 강화를 위해 직원용 매물 등록과 수정이 잠시 중단되었습니다. 대표 관리자에게 문의해 주세요.';
+const LISTING_UNAVAILABLE_MESSAGE = '현재 공개가 종료되었거나 확인 중인 매물입니다. 다른 매물을 확인해 주세요.';
+const LISTING_LOAD_ERROR_MESSAGE = '매물 정보를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.';
 
 const OFFICE = {
   name: '칸공인중개사사무소',
@@ -1743,7 +1746,7 @@ setListingId(String(property.id));
 
     if (!isSupabaseReady) {
       setDetailProperty(null);
-      setDetailError('매물 정보를 찾을 수 없습니다.');
+      setDetailError(LISTING_LOAD_ERROR_MESSAGE);
       setDetailLoading(false);
       return;
     }
@@ -1767,17 +1770,17 @@ setListingId(String(property.id));
 
         if (cancelled) return;
         if (fetchError) {
-          setDetailError(fetchError.message);
+          setDetailError(LISTING_LOAD_ERROR_MESSAGE);
           setDetailProperty(null);
         } else if (!data) {
-          setDetailError('공개된 매물 정보를 찾을 수 없습니다.');
+          setDetailError(LISTING_UNAVAILABLE_MESSAGE);
           setDetailProperty(null);
         } else {
           setDetailProperty(toPublicProperty(normalizePropertyRecord(data)));
         }
       } catch (fetchError) {
         if (!cancelled) {
-          setDetailError(fetchError?.message || '매물 정보를 불러오지 못했습니다.');
+          setDetailError(LISTING_LOAD_ERROR_MESSAGE);
           setDetailProperty(null);
         }
       } finally {
@@ -1886,7 +1889,13 @@ async function handleQuickDeleteProperty(property) {
             <span aria-hidden="true" />
           </div>
           {detailLoading && <div className="empty-box">매물을 불러오는 중입니다.</div>}
-          {!detailLoading && detailError && <ErrorNotice message={detailError} />}
+          {!detailLoading && detailError && (
+            <div className={`notice ${detailError === LISTING_UNAVAILABLE_MESSAGE ? 'warning' : 'error'}`} role="status">
+              <strong>{detailError === LISTING_UNAVAILABLE_MESSAGE ? '공개 매물 안내' : '매물 조회 안내'}</strong>
+              <span>{detailError}</span>
+              <button type="button" className="small-btn" onClick={returnToCustomerList}>다른 매물 보기</button>
+            </div>
+          )}
           {!detailLoading && activeCustomerDetailProperty && (
             <PropertyDetail
               property={activeCustomerDetailProperty}
@@ -4787,7 +4796,6 @@ const [buildingLedgerSearching, setBuildingLedgerSearching] = useState(false);
     }
   });
   const lookupInputRef = useRef(null);
-  const staffPassword = import.meta.env.VITE_STAFF_PASSWORD || ['0', '0', '0', '0'].join('');
   const isStaffMode = mode === 'staff';
   const isAdminMode = mode === 'admin';
   const canEditExisting = isAdminMode && isAdmin;
@@ -5445,35 +5453,10 @@ setStaffProperties(data || []);
       } finally {setPassword('');setOwnerLoginBusy(false);}
       return;
     }
-    if (isStaffMode && password === staffPassword) {
-      if(isSupabaseReady) {
-        const {data}=await supabase.auth.getSession();
-        if(data?.session) {
-          const {error}=await supabase.auth.signOut({scope:'local'});
-          if(error){setStatus('대표 세션 종료 실패. 다시 시도해주세요.');return;}
-        }
-      }
-  if (isStaffMode && (!form.staff_name.trim() || !form.staff_code.trim())) {
-    setStatus('담당자 이름과 담당자 코드를 입력해주세요.');
-    return;
-  }
-
-  if (isStaffMode) {
-    setCurrentStaff({
-      name: form.staff_name.trim(),
-      code: form.staff_code.trim()
-    });
-    await loadStaffProperties(form.staff_code.trim());
-    setStaffView('register');
-  } else {
+    setIsAdmin(false);
     setCurrentStaff(null);
-  }
-
-  setIsAdmin(true);
-  setStatus(isStaffMode ? `${form.staff_name.trim()}님 직원용 관리자 모드로 들어왔습니다.` : '대표 관리자 모드로 들어왔습니다.');
-} else {
-      setStatus('비밀번호가 맞지 않습니다.');
-    }
+    setPassword('');
+    setStatus(STAFF_ACCESS_PAUSED_MESSAGE);
   }
 
   function setLatestForm(updater) {
@@ -7591,12 +7574,18 @@ if (isStaffMode && currentStaff?.code) {
           <div className="mode-choice">
             <button type="button" onClick={() => chooseMode('staff')}>
               <strong>직원 간단등록</strong>
-              <span>현장에서 사진, 주소, 보증금, 월세, 관리비, 간단 메모만 빠르게 저장합니다.</span>
+              <span>보안 강화 중으로 이용이 잠시 중단되었습니다.</span>
             </button>
             <button type="button" onClick={() => chooseMode('admin')}>
               <strong>대표 관리자</strong>
               <span>대표 이메일과 비밀번호 한 번으로 모든 대표 관리 기능을 사용합니다.</span>
             </button>
+          </div>
+        ) : isStaffMode ? (
+          <div className="notice warning" role="status">
+            <strong>직원용 매물 등록 일시 중단</strong>
+            <span>{STAFF_ACCESS_PAUSED_MESSAGE}</span>
+            <button type="button" className="small-btn" onClick={() => chooseMode('admin')}>대표 관리자 로그인</button>
           </div>
         ) : !isAdmin ? (
              <form className="login-box" onSubmit={login}>
