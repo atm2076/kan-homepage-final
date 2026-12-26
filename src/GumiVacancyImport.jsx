@@ -14,6 +14,9 @@ export default function GumiVacancyImport({ supabase, onReload }) {
   const [batch, setBatch] = useState(null);
   const [preview, setPreview] = useState(null);
   const [confirmation, setConfirmation] = useState('');
+  const [confirmedTotal, setConfirmedTotal] = useState('');
+  const [openBatches, setOpenBatches] = useState([]);
+  const [batchReview, setBatchReview] = useState([]);
   const [quickReview, setQuickReview] = useState([]);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
@@ -62,6 +65,7 @@ export default function GumiVacancyImport({ supabase, onReload }) {
     const result = parseGumiVacancyMarkdown(text, { maxRecords: 1000 });
     setAnalysis(result);
     setPreview(null);
+    if(result.overflowCount) {setMessage(`원본 ${result.inputCount}건: 1,000건씩 나눠 붙여넣으세요. 저장은 차단됩니다.`);return;}
     setMessage(`${result.totalCount}건을 분석했습니다. 원본 텍스트는 브라우저 메모리에만 있으며 서버로 전송되지 않습니다.`);
   }
 
@@ -81,6 +85,7 @@ export default function GumiVacancyImport({ supabase, onReload }) {
     return run('전체 갱신 batch를 생성하고 있습니다.', async () => {
       const result = await callApi({ action: 'create_batch' });
       setBatch(result.batch);
+      setBatchReview([]);
       setPreview(null);
       setMessage(`Batch ${result.batch.id}가 생성됐습니다. 1,000건씩 계속 추가할 수 있습니다.`);
     });
@@ -88,22 +93,23 @@ export default function GumiVacancyImport({ supabase, onReload }) {
 
   function resumeBatch() {
     return run('열린 전체 갱신 작업을 확인하고 있습니다.', async () => {
-      const result = await callApi({ action: 'get_open_batch' });
-      setBatch(result.batch || null);
+      const result = await callApi({ action: 'list_open_batches' });
+      setOpenBatches(result.batches||[]);
+      setBatch(null);
       setPreview(null);
-      setMessage(result.batch ? `열린 Batch ${result.batch.id}를 재개했습니다.` : '재개할 열린 batch가 없습니다.');
+      setMessage(result.batches?.length ? '이어갈 작업을 아래에서 선택하세요.' : '재개할 열린 작업이 없습니다.');
     });
   }
 
   function importChunk() {
-    if (!batch?.id || !analysis?.records?.length) return;
+    if (!batch?.id || !analysis?.records?.length || analysis.overflowCount || !analysis.readyCount) return;
     return run('현재 chunk를 저장하고 있습니다.', async () => {
       const result = await callApi({ action: 'import_chunk', batchId: batch.id, records: analysis.records });
       setBatch(result.batch);
       setText('');
       setAnalysis(null);
       setPreview(null);
-      setMessage('현재 chunk를 저장했습니다. 이 단계에서는 기존 매물을 missing 처리하지 않습니다.');
+      setMessage('확인된 매물을 저장하고 불확실한 자료는 검수 대상으로 보관했습니다. 기존 매물을 missing 처리하지 않습니다.');
     });
   }
 
@@ -112,6 +118,7 @@ export default function GumiVacancyImport({ supabase, onReload }) {
     return run('완료 전 건수 차이를 확인하고 있습니다.', async () => {
       const result = await callApi({ action: 'finalize_preview', batchId: batch.id });
       setPreview(result.preview);
+      setConfirmation('');setConfirmedTotal('');
       setMessage(result.preview.requiresStrongConfirmation
         ? '이전 batch 대비 15% 이상 감소했습니다. missing 처리 전 강한 재확인이 필요합니다.'
         : '건수 검토가 완료됐습니다.');
@@ -159,13 +166,14 @@ export default function GumiVacancyImport({ supabase, onReload }) {
 
   function finalizeBatch() {
     if (!batch?.id || !preview) return;
-    const force = Boolean(preview.requiresStrongConfirmation);
+    if (preview.unresolvedCount || confirmation !== CONFIRMATION_TEXT || Number(confirmedTotal)!==Number(preview.currentTotal)) return;
+    const force = true;
     return run('전체 batch를 완료하고 있습니다.', async () => {
       const result = await callApi({
         action: 'finalize',
         batchId: batch.id,
         force,
-        confirmation: force ? confirmation : ''
+        confirmation, confirmedTotal: Number(confirmedTotal)
       });
       setBatch((current) => ({ ...current, ...result.result, status: 'completed' }));
       setMessage(`전체 가져오기가 완료됐습니다. missing ${result.result.missingCount || 0}건.`);
@@ -178,6 +186,22 @@ export default function GumiVacancyImport({ supabase, onReload }) {
     });
   }
 
+  function loadBatchReview() {
+    if(!batch?.id)return;
+    return run('보관된 검수 자료를 불러옵니다.',async()=>{
+      const result=await callApi({action:'list_batch_review',batchId:batch.id});
+      setBatchReview(result.rows||[]);
+      setMessage('검수 자료 '+(result.rows||[]).length+'건을 확인했습니다. 실제 정보를 확인하여 올바른 자료로 다시 입력하세요.');
+    });
+  }
+  function closeKeepingExisting() {
+    if(!batch?.id||!window.confirm('현재 저장된 매물은 유지됩니다. 이번 작업은 전체 갱신 비교 없이 종료하고 기존 매물은 누락 처리하지 않습니다. 계속하시겠습니까?')) return;
+    return run('기존 매물을 유지하고 작업을 종료합니다.',async()=>{
+      const result=await callApi({action:'close_keep_existing',batchId:batch.id,confirmation:'기존 매물 유지'});
+      setBatch(result.batch);setPreview(null);setOpenBatches([]);await onReload?.();
+      setMessage('작업을 종료했습니다. 저장된 매물은 유지되며 기존 매물을 누락 처리하지 않았습니다.');
+    });
+  }
   function loadQuickReview() {
     return run('검수대기 간편매물을 불러오고 있습니다.', async () => {
       const result = await callApi({ action: 'list_quick_review' });
@@ -218,16 +242,18 @@ export default function GumiVacancyImport({ supabase, onReload }) {
         <span>상태: {batch?.status || '-'}</span>
       </div>
 
+      {openBatches.length>0 && <div className="gumi-finalize-panel"><h3>열린 작업 선택</h3>{openBatches.map(b=><div key={b.id}><button type="button" disabled={busy} onClick={()=>{setBatch(b);setOpenBatches([]);setPreview(null);setBatchReview([]);setMessage('선택한 작업을 재개했습니다.');}}>{new Date(b.started_at).toLocaleString('ko-KR')} · 누적 {b.total_count}건 · 검수 {b.duplicate_count}건</button></div>)}</div>}
+      <p>1. 전체 갱신 작업 시작 또는 재개 → 2. 붙여넣기 → 3. 분석하기 → 4. 저장 가능 건수 확인 후 추가 → 5. 전체 자료 검증 후 종료</p>
       <textarea
         className="gumi-import-textarea"
         value={text}
-        onChange={(event) => setText(event.target.value)}
+        onChange={(event) => {setText(event.target.value);setAnalysis(null);setPreview(null);}}
         rows={18}
         placeholder="구미공실 자료를 한 번에 최대 1,000건 붙여넣으세요. 원본은 저장하거나 서버로 보내지 않습니다."
       />
       <div className="gumi-import-actions">
         <button type="button" onClick={analyze} disabled={!text.trim() || busy}>분석하기</button>
-        <button type="button" onClick={importChunk} disabled={!session || !batch?.id || batch.status !== 'open' || !analysis?.records?.length || busy}>현재 1,000건 추가</button>
+        <button type="button" onClick={importChunk} disabled={!session || !batch?.id || batch.status !== 'open' || !analysis?.readyCount || analysis.overflowCount || busy}>확인된 매물 추가</button>
       </div>
 
       <div className="gumi-import-stats">
@@ -243,19 +269,29 @@ export default function GumiVacancyImport({ supabase, onReload }) {
 
       {analysis?.records?.length > 0 && (
         <div className="gumi-preview-table-wrap"><table className="gumi-preview-table"><thead><tr><th>#</th><th>주소</th><th>호실</th><th>종류</th><th>보증금/월세</th><th>판정</th></tr></thead><tbody>
-          {analysis.records.slice(0, 100).map((item) => <tr key={`${item.rowNumber}-${item.sourceIntSeq || item.canonicalIdentity}`}><td>{item.rowNumber}</td><td>{item.address || '-'}</td><td>{item.unit || '불확실'}</td><td>{item.sourcePropertyType || '-'}</td><td>{item.depositAmount ?? '-'} / {item.rentAmount ?? '-'}</td><td>{item.disposition}</td></tr>)}
-        </tbody></table>{analysis.records.length > 100 && <p>미리보기는 앞 100건만 표시합니다.</p>}</div>
+          {[...analysis.records].sort((a,b)=>Number(a.disposition==='ready')-Number(b.disposition==='ready')).slice(0, 150).map((item) => <tr key={`${item.rowNumber}-${item.sourceIntSeq || item.canonicalIdentity}`}><td>{item.rowNumber}</td><td>{item.address || '-'}</td><td>{item.unit || '불확실'}</td><td>{item.sourcePropertyType || '-'}</td><td>{item.depositAmount ?? '-'} / {item.rentAmount ?? '-'}</td><td>{item.disposition==='ready'?'저장 가능':item.errors.map(e=>({address_missing:'주소 확인',unit_uncertain:'호실 확인',property_type_missing:'매물 종류 확인',date_invalid:'날짜 확인',date_missing:'날짜 없음',price_missing:'가격 확인',trade_review:'거래형태 확인',conflicting_duplicate:'동일 호실 가격 충돌',duplicate_in_paste:'중복 자료',row_incomplete:'잘린 데이터'}[e]||e)).join(' · ')||'검수 필요'}</td></tr>)}
+        </tbody></table>{analysis.records.length > 150 && <p>검수 필요 자료를 우선 표시합니다 (최대 150건).</p>}</div>
       )}
 
+      {batch?.id && <div className="gumi-finalize-panel">
+        <button type="button" disabled={busy} onClick={loadBatchReview}>보관된 검수 자료 보기 ({batch.duplicate_count||0}건)</button>
+        {batchReview.length>0&&<div className="gumi-preview-table-wrap"><table className="gumi-preview-table"><thead><tr><th>주소</th><th>호실</th><th>종류</th><th>보증금 / 월세</th><th>검수</th></tr></thead><tbody>{batchReview.map(row=><tr key={row.id}><td>{row.address||'확인 필요'}</td><td>{row.unit||'-'}</td><td>{row.sourcePropertyType||'-'}</td><td>{row.depositAmount??'-'} / {row.rentAmount??'-'}</td><td>원본 확인 필요</td></tr>)}</tbody></table></div>}
+      </div>}
       {batch?.status === 'open' && (
         <section className="gumi-finalize-panel">
           <h3>전체 가져오기 완료</h3>
           <p>이 버튼을 누르기 전에는 기존 quick 매물을 missing 처리하지 않습니다.</p>
-          <button type="button" onClick={loadFinalizePreview} disabled={busy}>이전 batch와 건수 비교</button>
+          <button type="button" onClick={loadFinalizePreview} disabled={busy||Boolean(text.trim())}>이전 batch와 건수 비교</button>
+          <button type="button" onClick={closeKeepingExisting} disabled={busy}>기존 매물 유지하고 작업 종료</button>
           {preview && <div className={preview.requiresStrongConfirmation ? 'gumi-drop-warning' : 'gumi-count-preview'}>
             <p>이번 batch: <strong>{preview.currentTotal}</strong></p><p>이전 completed batch: <strong>{preview.previousTotal}</strong></p><p>차이: <strong>{preview.difference}</strong></p><p>감소율: <strong>{Math.max(0, Number(preview.dropRatio || 0) * 100).toFixed(1)}%</strong></p>
-            {preview.requiresStrongConfirmation && <><strong>15% 이상 급감했습니다. 자료 누락 여부를 다시 확인하세요.</strong><input value={confirmation} onChange={(event) => setConfirmation(event.target.value)} placeholder={CONFIRMATION_TEXT} /></>}
-            <button type="button" onClick={finalizeBatch} disabled={busy || (preview.requiresStrongConfirmation && confirmation !== CONFIRMATION_TEXT)}>전체 가져오기 완료 확정</button>
+            {preview.requiresStrongConfirmation && <strong>15% 이상 급감했습니다. 자료 누락 여부를 다시 확인하세요.</strong>}
+            {preview.unresolvedCount>0 ? <p>검수 미완료 {preview.unresolvedCount}건: 기존 매물 누락 처리는 차단되었습니다. 기존 매물 유지 종료를 이용하세요.</p> : <>
+              <p>전체 자료가 맞는지 확인 후 건수와 확인 문구를 입력하세요. 이번 작업에 없는 기존 구미공실 매물은 누락 처리됩니다.</p>
+              <input type="number" min="1" value={confirmedTotal} onChange={e=>setConfirmedTotal(e.target.value)} placeholder="확인된 전체 건수" />
+              <input value={confirmation} onChange={e=>setConfirmation(e.target.value)} placeholder={CONFIRMATION_TEXT} />
+              <button type="button" onClick={finalizeBatch} disabled={busy || confirmation!==CONFIRMATION_TEXT || Number(confirmedTotal)!==Number(preview.currentTotal)}>전체 가져오기 완료 확정</button>
+            </>}
           </div>}
         </section>
       )}
