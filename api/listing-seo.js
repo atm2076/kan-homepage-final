@@ -1,4 +1,4 @@
-import { rentalTitlePriceConflict } from '../src/propertyQuality.js';
+import { rentalTitlePriceConflict, canIndexListing } from '../src/propertyQuality.js';
 import { createClient } from '@supabase/supabase-js';
 import { publicLegalDisclosures, recoverRentalFacts, normalizeMaintenanceText, PUBLIC_AD_FACT_COLUMNS } from '../src/publicLegalDisclosures.js';
 
@@ -208,7 +208,7 @@ function replaceSeo(
   );
 }
 
-function injectSnapshot(html, snapshot) {
+export function injectSnapshot(html, snapshot) {
   const rootPattern =
     /<div\s+id=["']root["']\s*>[\s\S]*?<\/div>/iu;
 
@@ -240,7 +240,7 @@ async function getShellHtml() {
       });
       if (!response.ok || !/text\/html/iu.test(response.headers.get('content-type') || '')) continue;
       const html = await response.text();
-      const hasAppRoot = /<div\s+id=["']root["']\s*>\s*<\/div>/iu.test(html);
+      const hasAppRoot = /<div\s+id=["']root["']\s*>\s*(?:<main\s+id=["']home-static-fallback["'][^>]*>[\s\S]*?<\/main>\s*)?<\/div>/iu.test(html);
       const hasAppEntry = /<script\b[^>]*\bsrc=["']\/(?:assets\/[^"']+\.js|src\/main\.jsx)["'][^>]*>/iu.test(html);
       if (hasAppRoot && hasAppEntry) return html;
     } catch {
@@ -291,6 +291,7 @@ function makeSnapshot(
       `    <dd>${escapeHtml(value)}</dd>`
     ]),
     '  </dl>',
+    '  <p><a href="tel:01053233883">전화상담 010-5323-3883</a> · <a href="/">다른 매물 찾아보기</a></p>',
     '</main>'
   ]
     .filter(Boolean)
@@ -469,6 +470,7 @@ export default async function handler(req, res) {
       )[0]
     );
 
+    const indexable = canIndexListing(rawProperty);
     const snapshot = makeSnapshot(
       property,
       title,
@@ -481,7 +483,8 @@ export default async function handler(req, res) {
         title,
         description,
         canonical,
-        image
+        image,
+        robots: indexable ? 'index,follow,max-image-preview:large' : 'noindex,follow'
       }),
       snapshot
     );
@@ -498,7 +501,7 @@ export default async function handler(req, res) {
 
     res.setHeader(
       'X-Robots-Tag',
-      'index, follow'
+      indexable ? 'index, follow' : 'noindex, follow'
     );
 
     res.setHeader(
