@@ -1,5 +1,6 @@
 import { SEO_LANDING_PAGES, matchesSeoLanding } from '../src/seoLandingConfig.js';
 import { createClient } from '@supabase/supabase-js';
+import { canIndexListing } from '../src/propertyQuality.js';
 import { PUBLIC_AD_FACT_COLUMNS } from '../src/publicLegalDisclosures.js';
 
 const SITE_ORIGIN = 'https://www.khanhouse.co.kr';
@@ -55,12 +56,13 @@ export default async function handler(req, res) {
       }
     }
 
+    const eligible = properties.filter(canIndexListing);
     const urls = [
       `${SITE_ORIGIN}/`,
       ...SEO_LANDING_PAGES
-        .filter((page) => properties.some((property) => matchesSeoLanding(page, property)))
+        .filter((page) => eligible.some((property) => matchesSeoLanding(page, property)))
         .map((page) => `${SITE_ORIGIN}/${page.slug}`),
-      ...properties
+      ...eligible
         .filter((property) => property?.id !== null && property?.id !== undefined)
         .map(
           (property) =>
