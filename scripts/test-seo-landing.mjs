@@ -12,6 +12,9 @@ const base = {
   category: '원룸', property_type: '원룸', trade_type: '월세',
   address: '경북 구미시 진평동 인동32길',
   deposit: '200', rent: '20', maintenance_fee: '10',
+  maintenance_includes: '관리용역비 3만원, 인터넷 3만원, 수도 4만원',
+  area:'29.6㎡', main_use:'다가구주택', floor_info:'2층', total_floor_info:'지상 3층',
+  room_bath:'방 1 / 욕실 1', parking:'총 3대', direction:'동향 / 방 기준', move_in:'즉시입주', approval_date:'2004-01-05',
   updated_at: '2026-11-17T00:00:00Z',
   status: 'published', availability_status: 'active',
   ad_visibility: '공개', review_state: 'approved',
@@ -21,7 +24,7 @@ const published = [
   base,
   { ...base, id: 'two-room', category: '투룸', property_type: '투룸', title: '인의동 투룸' },
   { ...base, id: 'jinpyeong-mini', category: '미니투룸', property_type: '미니투룸' },
-  { ...base, id: 'sale', category: '다가구주택', property_type: '다가구주택', trade_type: '매매', title: '구미 다가구주택' },
+  { ...base, id: 'sale', category: '다가구주택', property_type: '다가구주택', trade_type: '매매', title: '구미 다가구주택', sale_price:'35000', direction:'동향 / 거실 기준' },
   { ...base, id: 'private', ad_visibility: '비공개' },
   { ...base, id: 'expired', availability_status: 'missing' },
   { ...base, id: 'out-of-region', address: '경북 칠곡군 석적읍' },
@@ -70,3 +73,9 @@ assert.equal((renderPage(district,[base]).match(/<h1>/gu)||[]).length,1);
 assert(renderPage(district,[base]).includes('alt="구미 진평동 원룸"'));
 assert.equal(new Set(allPages.map(x=>x.title)).size, allPages.length);
 console.log('District SEO checks: ok');
+
+assert.equal(selectSeoLandingProperties(getSeoLanding('gumi-one-room'), [{...base, maintenance_fee:'',maintenance_includes:''}]).length,0);
+assert.equal(selectSeoLandingProperties(getSeoLanding('gumi-one-room'), [{...base, move_in:''}]).length,0);
+assert(html.includes('tel:010-5323-3883'));
+assert(html.includes('sms:010-5323-3883?body='));
+assert(html.includes('sticky-contact'));
