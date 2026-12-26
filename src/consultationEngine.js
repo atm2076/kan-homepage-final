@@ -1,3 +1,4 @@
+import { rentalTitlePriceConflict } from './propertyQuality.js';
 const PRIVATE_KEYS = new Set([
   'owner_phone', 'entrance_password', 'client_info', 'private_memo', 'owner_name',
   'key_location', 'staff_memo', 'internal_tags', 'source_payload', 'source_int_seq'
@@ -103,7 +104,7 @@ export function recommendationTier(property) {
 export function filterAndRankProperties(properties, conditions, limit = 5) {
   return properties
     .map(toAiPublicProperty)
-    .filter((item) => item.status === 'published'
+    .filter((item) => !rentalTitlePriceConflict(item) && item.status === 'published'
       && item.availability_status === 'active'
       && item.ad_visibility === '공개'
       && item.review_state === 'approved')
