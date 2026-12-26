@@ -130,6 +130,10 @@ export function renderPage(page, listings) {
     }
   ];
   const sale = page.mode === 'building-sale';
+  const inquiryText = sale
+    ? `안녕하세요. ${page.heading} 검색해서 연락드립니다. 희망 매매금액/투자조건: `
+    : `안녕하세요. ${page.heading} 검색해서 연락드립니다. 희망 보증금/월세/입주일: `;
+  const inquiryHref = `sms:${OFFICE.mobile}?body=${encodeURIComponent(inquiryText)}`;
   const cards = listings.length
     ? listings.map((item) => renderCard(item, sale)).join('\n')
     : '<p class="empty">현재 홈페이지에 공개된 조건 일치 매물이 없습니다. 등록 상태는 수시로 바뀔 수 있으므로 전화로 확인해 주세요.</p>';
@@ -160,22 +164,24 @@ ${schemas.map((schema) => `<script type="application/ld+json">${jsonLd(schema)}<
 .hero{background:linear-gradient(120deg,#103e5a,#17688a);color:white;padding:48px 0}.hero h1{font-size:clamp(1.75rem,3.4vw,2.6rem);line-height:1.35;margin:0 0 14px}.hero p{max-width:880px}.eyebrow{font-size:.84rem;color:#596e80}.hero .eyebrow{color:#c8eafa}.action{display:inline-block;background:#fff;color:#135475;font-weight:700;border-radius:9px;padding:10px 15px;text-decoration:none;margin:8px 9px 0 0}.muted{font-size:.87rem;color:#667585}
 section.block{padding:31px 0}.block h2{font-size:1.4rem;margin:0 0 10px}.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:19px}.property{overflow:hidden;border:1px solid #dce6eb;border-radius:13px;background:white;box-shadow:0 2px 10px #18354a0d}
 .property .image{height:180px;display:grid;place-items:center;background:#eaf1f5;color:#617688}.property img{width:100%;height:180px;object-fit:cover}.property .info{padding:17px}.property h3{margin:5px 0 10px;font-size:1.1rem}.property h3 a{color:#143d57;text-decoration:none}.property p{margin:6px 0}.price{color:#075d8a;font-weight:750}.details{display:inline-block;margin-top:10px;font-weight:700}
-.notice,.empty{background:#eef5fa;border-radius:13px;padding:17px}.faq details{background:#fff;border:1px solid #e0e6ea;border-radius:12px;padding:13px 17px;margin:10px 0}.faq summary{cursor:pointer;font-weight:700}
+.contact-strip{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:15px}.contact-strip a{padding:12px 18px;border-radius:9px;background:#0f506f;color:white;font-weight:750;text-decoration:none}.contact-strip a.secondary{background:#e6f0f6;color:#163950}.sticky-contact{display:none}.notice,.empty{background:#eef5fa;border-radius:13px;padding:17px}.faq details{background:#fff;border:1px solid #e0e6ea;border-radius:12px;padding:13px 17px;margin:10px 0}.faq summary{cursor:pointer;font-weight:700}
 ul{padding-left:23px}.footer{margin-top:35px;border-top:1px solid #dfe8ed;background:#eef3f6;padding:26px 0;font-size:.92rem}
-@media(max-width:640px){.container{padding:0 15px}.hero{padding:32px 0}.property .image,.property img{height:160px}}
+@media(max-width:640px){.container{padding:0 15px}.hero{padding:32px 0}.property .image,.property img{height:160px}body{padding-bottom:calc(76px + env(safe-area-inset-bottom))}.sticky-contact{position:fixed;z-index:20;bottom:0;left:0;right:0;display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:9px 12px calc(9px + env(safe-area-inset-bottom));background:#fff;border-top:1px solid #dce6eb}.sticky-contact a{display:grid;place-items:center;min-height:46px;border-radius:9px;background:#0f506f;color:#fff;text-decoration:none;font-weight:750}.sticky-contact a+ a{background:#e6f0f6;color:#17374d}}
 </style>
 </head>
 <body>
 <header class="top"><div class="container"><a class="brand" href="/">칸공인중개사</a><span>대표공인중개사 ${escapeHtml(OFFICE.broker)} · <a href="tel:${OFFICE.phone}">${OFFICE.phone}</a></span></div></header>
 <div class="container">${navigation(page.slug)}</div>
-<section class="hero"><div class="container"><p class="eyebrow">경상북도 구미시 · 실등록 공개 매물 안내</p><h1>${escapeHtml(page.heading)}</h1><p>${escapeHtml(page.summary)}</p><a class="action" href="/">홈페이지에서 전체 매물 찾기</a><a class="action" href="${BLOG}" target="_blank" rel="noopener noreferrer">칸공인중개사 네이버 블로그</a></div></section>
+<section class="hero"><div class="container"><p class="eyebrow">경상북도 구미시 · 실등록 공개 매물 안내</p><h1>${escapeHtml(page.heading)}</h1><p>${escapeHtml(page.summary)}</p><a class="action" href="tel:${OFFICE.mobile}">전화상담 ${OFFICE.mobile}</a><a class="action" href="${escapeHtml(inquiryHref)}">문자로 조건 보내기</a><a class="action" href="/">전체 매물 찾기</a></div></section>
 <main class="container">
 <section class="block"><h2>현재 공개 매물</h2><p class="muted">${escapeHtml(updated)} 기준 페이지 조회 시 공개·활성·승인 상태로 확인된 매물입니다. 가격·공실 여부는 변동될 수 있으며 모든 공과금과 실제 계약조건은 재확인해야 합니다.</p><div class="grid">${cards}</div></section>
+<section class="block"><h2>원하는 조건을 찾지 못하셨나요?</h2><p>희망 지역과 금액, 입주일 또는 매매 조건을 알려주시면 실제 확인 가능한 매물을 상담해 드립니다.</p><div class="contact-strip"><a href="tel:${OFFICE.mobile}">전화로 상담</a><a class="secondary" href="${escapeHtml(inquiryHref)}">문자로 조건 보내기</a></div></section>
 <section class="block"><h2>${escapeHtml(page.heading)} 선택 가이드</h2><ul>${page.criteria.map((item) => `<li>${escapeHtml(item)}</li>`).join('')}</ul><div class="notice">칸공인중개사는 구미시 인의동에서 원룸·미니투룸·투룸 임대와 다가구·원룸건물 매매 상담을 제공합니다. 현재 공개된 매물과 블로그의 현장 설명을 함께 확인하고, 계약 전에는 공적 장부 및 실제 조건을 확인해 주세요.</div></section>
 <section class="block faq"><h2>자주 묻는 질문</h2>${page.faq.map(([q,a]) => `<details><summary>${escapeHtml(q)}</summary><p>${escapeHtml(a)}</p></details>`).join('')}</section>
 <section class="block"><h2>다른 지역·매물 종류도 찾아보세요</h2>${navigation(page.slug)}</section>
 </main>
 <footer class="footer"><div class="container"><strong>${escapeHtml(OFFICE.name)}</strong><p>대표 ${escapeHtml(OFFICE.broker)} · 중개사무소 등록번호 ${escapeHtml(OFFICE.registration)}<br />${escapeHtml(OFFICE.address)} · 전화 ${escapeHtml(OFFICE.phone)} / ${escapeHtml(OFFICE.mobile)}</p><p><a href="/">공식 홈페이지</a> · <a href="${BLOG}" target="_blank" rel="noopener noreferrer">네이버 블로그</a></p></div></footer>
+<nav class="sticky-contact" aria-label="매물 상담"><a href="tel:${OFFICE.mobile}">전화상담</a><a href="${escapeHtml(inquiryHref)}">문자문의</a></nav>
 </body></html>`;
 }
 
@@ -206,9 +212,16 @@ export default async function handler(req, res) {
     if (['jinpyeong-mini', 'mini-room'].includes(page.mode)) query = query.or('category.ilike.%미니투룸%,property_type.ilike.%미니투룸%,category.ilike.%미투%,property_type.ilike.%미투%');
     if (page.mode === 'two-room') query = query.or('category.ilike.%투룸%,property_type.ilike.%투룸%');
     if (page.mode === 'building-sale') query = query.or('category.ilike.%다가구%,category.ilike.%원룸건물%,property_type.ilike.%다가구%,property_type.ilike.%원룸건물%');
-    const { data, error } = await query.order('updated_at', { ascending: false }).limit(300);
-    if (error) throw error;
-    const listings = selectSeoLandingProperties(page, (data || []).map(recoverRentalFacts));
+    let listings = [];
+    // Check older records too: prior unverified rows can fill the first 300 results.
+    const pageSize = 300;
+    query = query.order('updated_at', { ascending: false }).order('id', { ascending: true });
+    for (let offset = 0; ; offset += pageSize) {
+      const { data, error } = await query.range(offset, offset + pageSize - 1);
+      if (error) throw error;
+      listings = selectSeoLandingProperties(page, [...listings, ...(data || []).map(recoverRentalFacts)]);
+      if (listings.length >= 12 || !data || data.length < pageSize) break;
+    }
     const html = renderPage(page, listings);
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.setHeader('Content-Language', 'ko');
