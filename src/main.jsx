@@ -4,6 +4,7 @@ import { supabase, isSupabaseReady } from './supabaseClient';
 import GumiVacancyImport from './GumiVacancyImport';
 import AIConsultation, { AIConsultationCallout, ViewingRequestsAdmin, openAiConsultation } from './AIConsultation';
 import './styles.css';
+import { rentalTitlePriceConflict, propertyQualityWarnings } from './propertyQuality.js';
 import { publicLegalDisclosures, recoverRentalFacts, normalizeRecordedDirection, normalizeRecordedArea, normalizeMaintenanceText, splitBuildingUse, formatBuildingUse, isMultiFamilyBuildingSale, isOwnerlessMultiFamilySale } from './publicLegalDisclosures.js';
 
 // 직원 등록 화면은 변경 전 한 화면 간단등록 양식으로 고정합니다.
@@ -567,7 +568,7 @@ function normalizePropertyRecord(property = {}) {
 }
 
 function toPublicProperties(list = []) {
-  return list.map((item) => toPublicProperty(normalizePropertyRecord(item)));
+  return list.filter(item => !rentalTitlePriceConflict(item)).map((item) => toPublicProperty(normalizePropertyRecord(item)));
 }
 
 function findDuplicateProperty(target, list = [], ignoreId) {
@@ -1772,7 +1773,7 @@ setListingId(String(property.id));
         if (fetchError) {
           setDetailError(LISTING_LOAD_ERROR_MESSAGE);
           setDetailProperty(null);
-        } else if (!data) {
+        } else if (!data || rentalTitlePriceConflict(data)) {
           setDetailError(LISTING_UNAVAILABLE_MESSAGE);
           setDetailProperty(null);
         } else {
@@ -2582,6 +2583,7 @@ function isPublicMapProperty(property = {}) {
   const visibility = String(property.ad_visibility || '공개');
   const contractStatus = String(property.contract_status || property.deal_status || '');
   return (
+    !rentalTitlePriceConflict(property) &&
     status === 'published' &&
     availability === 'active' &&
     reviewState === 'approved' &&
@@ -4824,6 +4826,9 @@ const [buildingLedgerSearching, setBuildingLedgerSearching] = useState(false);
 const duplicatePropertyGroups = useMemo(() => groupConfirmedDuplicates(properties), [properties]);
 
 // AI 관리센터 1단계 V3
+const [auditFilter, setAuditFilter] = useState('all');
+const [auditSearch, setAuditSearch] = useState('');
+const [auditPage, setAuditPage] = useState(1);
 const aiAuditRows = useMemo(() => (properties || []).map((property) => {
   const critical = [];
   const warning = [];
@@ -4852,6 +4857,10 @@ const aiAuditRows = useMemo(() => (properties || []).map((property) => {
   }
   // The disclosure checker already determines which area, floor, direction and move-in fields apply.
   if (!clean(property.summary)) warning.push('한줄요약');
+  for (const issue of propertyQualityWarnings(property)) {
+    if (issue === '제목·거래가격 불일치') critical.push(issue);
+    else warning.push(issue);
+  }
 
   const score = Math.max(0, 100 - critical.length * 18 - warning.length * 5);
   const level = critical.length ? 'critical' : warning.length ? 'warning' : 'ok';
@@ -4863,6 +4872,17 @@ const aiAuditRows = useMemo(() => (properties || []).map((property) => {
 const aiCriticalCount = aiAuditRows.filter((row) => row.level === 'critical').length;
 const aiWarningCount = aiAuditRows.filter((row) => row.level === 'warning').length;
 const aiOkCount = aiAuditRows.filter((row) => row.level === 'ok').length;
+const filteredAuditRows = aiAuditRows.filter(row => {
+  const q = auditSearch.trim().toLowerCase();
+  if (q && ![getPublicPropertyNumber(row.property),row.property.title,row.property.address,row.property.real_unit].some(v=>String(v??'').toLowerCase().includes(q))) return false;
+  if (auditFilter==='price') return rentalTitlePriceConflict(row.property);
+  if (auditFilter==='suggested') return propertyQualityWarnings(row.property).some(v=>v.includes('기본값'));
+  if (auditFilter==='legal') return publicLegalDisclosures(row.property).missing.length > 0;
+  if (auditFilter==='critical') return row.level==='critical';
+  return true;
+});
+const auditPageCount = Math.max(1,Math.ceil(filteredAuditRows.length/50));
+const currentAuditPage = Math.min(auditPage,auditPageCount);
 const aiPublishedCount = (properties || []).filter((property) => property.status === 'published').length;
 
 const aiAdProperty = (properties || []).find((property) => String(property.id) === String(aiAdPropertyId)) || null;
@@ -5502,7 +5522,7 @@ setStaffProperties(data || []);
   }
   async function repairRecordedRentalFacts(optionsOnly = false) {
     if (!canEditExisting || !isSupabaseReady || rentalRepairBusy) return;
-    if (!window.confirm(optionsOnly ? '비어 있는 원투쓰리룸 옵션·구미 도시 생활권에 사무소 기본 기준을 적용합니다. 기존 선택 및 예외는 유지하고 실사진 없는 매물의 실사진 확인 표시를 제거합니다. 실행하시겠습니까?' : '기존 기록과 공식 건축물대장으로 누락정보를 복구합니다. 빈 기본 옵션·방/욕실 정보도 적용합니다. 기존 입력값·공개 상태는 유지합니다. 실행하시겠습니까?')) return;
+    if (!window.confirm(optionsOnly ? '실사진 없는 매물의 실사진 확인 표시만 제거합니다. 실행하시겠습니까?' : '기존 기록과 공식 건축물대장으로 누락정보를 복구합니다. 추정값은 저장하지 않으며 기존 입력값·공개 상태는 유지합니다. 실행하시겠습니까?')) return;
     rentalRepairStop.current = false;
     setRentalRepairBusy(true);
     setRentalRepairReport(null);
@@ -5555,8 +5575,12 @@ setStaffProperties(data || []);
       };
     }
     function buildPatch(row, recovered, official) {
-      const patch = {...roomStandardPatch(row), ...recoverRoomLayout(row,recovered,official)};
-      if(optionsOnly)return patch;
+      const patch = {};
+      // Do not invent option lists, room/bath counts or floor from a unit number.
+      if (optionsOnly) {
+        if (toTextList(row.safety).includes('실사진 확인 매물') && photoClaimUnavailable(row)) patch.safety = toTextList(row.safety).filter(v=>v!=='실사진 확인 매물');
+        return patch;
+      }
       const copyMissing = (field,value) => { if (missing(row[field]) && known(value)) patch[field]=value; };
       // Only the same listing's explicit records may supply unit-specific facts.
       const area=normalizeRecordedArea(recovered);
@@ -6189,7 +6213,7 @@ setEntryMode(isStaffMode ? 'simple' : 'detail');
       /^(남동향|남서향|북동향|북서향|동향|서향|남향|북향)/u
     )?.[1] || '확인필요';
     setDirectionChoice(savedDirection);
-    setMoveInChoice(property.move_in?.match(/\d{4}/) ? '날짜 직접입력' : (property.move_in || '즉시입주'));
+    setMoveInChoice(property.move_in?.match(/\d{4}/) ? '날짜 직접입력' : (property.move_in || '공실 확인 필요'));
     setMoveInDate(property.move_in?.match(/\d{4}/) ? property.move_in : '');
     const oldParking = String(property.parking || '');
     setParkingTotal(oldParking.match(/(?:총\s*)?(\d+)\s*대/u)?.[1] || '');
@@ -7079,13 +7103,10 @@ async function deleteDuplicateProperty(property) {
     const floorConflict = listingFloorConflict(isAdminMode && entryMode !== 'simple' ? sourceForm.floor_info : storedFloorInfo || sourceForm.floor_info, sourceForm.total_floor_info, sourceForm.floor_count);
     if (floorConflict) { setStatus(floorConflict); return; }
     const resolvedEntry = resolveListingEntry(sourceForm, isStaffMode ? quickRoomType : (sourceForm.category || quickRoomType), isStaffMode ? quickTradeType : sourceForm.trade_type);
-    if (resolvedEntry.proposedArea || resolvedEntry.proposedDirection) {
-      const proposed = [resolvedEntry.proposedArea && '면적: ' + resolvedEntry.proposedArea, resolvedEntry.proposedDirection && '방향: ' + resolvedEntry.proposedDirection].filter(Boolean).join('\n');
-      if (!window.confirm('기본값이 실제 매물과 일치합니까?\n' + proposed + '\n확인하면 저장됩니다. 다르면 취소 후 실제 정보를 입력하세요.')) {
-        setStatus('기본 면적·방향을 실제 정보로 확인하거나 수정한 후 저장하세요.');
-        return;
-      }
-    }
+    // A suggestion can be applied only through the explicit "실제와 일치 확인"
+    // control. Saving other fields never fills unverified measurements.
+    if (resolvedEntry.proposedArea) resolvedEntry.area = '';
+    if (resolvedEntry.proposedDirection) resolvedEntry.direction = '';
     const directionText = formatListingDirection(resolvedEntry.direction, isStaffMode ? quickRoomType : (sourceForm.category || quickRoomType), sourceForm.main_use);
     const moveInText = moveInChoice === '날짜 직접입력' ? (moveInDate || '날짜협의') : moveInChoice;
     const parkingText = [
@@ -7136,6 +7157,10 @@ async function deleteDuplicateProperty(property) {
           floor_info: entryMode === 'simple' ? (storedFloorInfo || sourceForm.floor_info) : sourceForm.floor_info
         };
 
+    if (saveForm.status === 'published' && rentalTitlePriceConflict(saveForm)) {
+      setStatus('제목과 보증금·월세가 일치하지 않습니다. 원본 확인 후 정확한 제목과 거래가격을 입력하거나 보류로 저장하세요.');
+      return;
+    }
     if (!saveForm.title.trim()) {
       setStatus('제목은 필수입니다.');
       return;
@@ -7182,6 +7207,14 @@ updated_by: isStaffMode ? (currentStaff?.name || formForSave.staff_name || '직�
 };
 
     const original = editingId ? (properties.find(item=>String(item.id)===String(editingId)) || (String(adminDetailProperty?.id)===String(editingId) ? adminDetailProperty : null)) : null;
+    if (payload.status === 'published') {
+      const blockers = [...publicLegalDisclosures(payload).missing];
+      if (rentalTitlePriceConflict(payload)) blockers.unshift('제목·거래가격 불일치');
+      if (blockers.length && (!original || original.status !== 'published')) {
+        setStatus('공개 전에 확인할 항목: '+blockers.join(', ')+' — 실제 정보를 입력하거나 임시저장하세요.');
+        return;
+      }
+    }
     const identityChanged = !original || getPropertyDuplicateKey(original) !== getPropertyDuplicateKey(payload);
     if (!forceDuplicateSave && (!editingId || identityChanged)) {
       const { data: duplicateSource, error: duplicateError } = await supabase
@@ -7339,6 +7372,13 @@ if (isStaffMode && currentStaff?.code) {
     if (!isSupabaseReady) {
       setStatus('Supabase 연결 전에는 상태 변경이 되지 않습니다.');
       return;
+    }
+    if (nextStatus === 'published') {
+      const {data: latest,error: readError} = await supabase.from('properties').select('*').eq('id',id).maybeSingle();
+      if(readError || !latest) {setStatus('공개 전 매물 확인 실패');return;}
+      const missing = [...publicLegalDisclosures(latest).missing];
+      if(rentalTitlePriceConflict(latest)) missing.unshift('제목·거래가격 불일치');
+      if(missing.length) {setStatus('공개 불가: '+missing.join(', ')+' — 매물 수정에서 확인하세요.');return;}
     }
     const { error } = await supabase.from('properties').update({ status: nextStatus }).eq('id', id);
     if (error) {
@@ -7677,6 +7717,7 @@ if (isStaffMode && currentStaff?.code) {
               </div>
               {editingId && canEditExisting && (
                 <>
+                  {propertyQualityWarnings(form).length > 0 && <div className="notice warning" role="status"><strong>매물정보 확인 필요</strong><span>{propertyQualityWarnings(form).join(' · ')}</span></div>}
                   {publicLegalDisclosures(form).missing.length > 0 && (
                     <div className="notice warning" role="status">
                       <strong>확인할 표시·광고 항목</strong>
@@ -8327,6 +8368,7 @@ if (isStaffMode && currentStaff?.code) {
           return;
         }
         setPostStatusLabel(nextStatus);
+        updateField('status', POST_STATUS_OPTIONS.find(item=>item.label===nextStatus)?.value || 'pending');
       }}
     />
 
@@ -9045,16 +9087,23 @@ if (isStaffMode && currentStaff?.code) {
                     <h4>AI 매물 자동점검</h4>
                     <p className="muted">법정 표시사항 누락과 일반 품질(사진·지도·요약)을 구분하여 점검합니다.</p>
                     <button type="button" className="primary-btn" disabled={rentalRepairBusy} onClick={()=>repairRecordedRentalFacts(false)}>{rentalRepairBusy ? '전체 임대 매물 복구 중' : '전체 임대 매물 일괄 복구 (건축물대장 포함)'}</button>
-                    <button type="button" className="small-btn" disabled={rentalRepairBusy} onClick={()=>repairRecordedRentalFacts(true)}>기본 옵션·생활권·방/욕실·해당 층 일괄 적용</button>
-                    <p className="muted">기본 옵션과 방·욕실 수는 사무소 기준으로 빈 기록에만 적용합니다. 해당 층은 기존 층 기록 또는 총층수와 일치하는 일반 호실 기록으로 복구합니다. 추가 옵션과 실사진·안전시설은 직접 확인합니다.</p>
+                    <button type="button" className="small-btn" disabled={rentalRepairBusy} onClick={()=>repairRecordedRentalFacts(true)}>실사진 확인 표시 오류 정리</button>
+                    <p className="muted">옵션·방/욕실·해당 층은 추정하여 저장하지 않습니다. 기존 기록이나 확인된 자료만 사용합니다.</p>
                     <p className="muted">공식 건축물대장으로 주용도·사용승인일·총층수·주차대수를 보완하고, 호실별 정보는 동일 매물의 기존 기록에서만 복구합니다. 기존 값과 공개 상태는 유지합니다.</p>
                     {rentalRepairBusy && <><p role="status">{rentalRepairProgress}</p><button type="button" className="small-btn" onClick={()=>{rentalRepairStop.current=true;setRentalRepairProgress('현재 주소 처리 후 중단합니다…');}}>중단</button></>}
                     {rentalRepairReport && <div><strong>전체 {rentalRepairReport.total}건 / 처리 {rentalRepairReport.processed}건 / 대장 조회 성공 {rentalRepairReport.ledgerSuccess}개 주소 / 복구 {rentalRepairReport.repaired}건 ({rentalRepairReport.changedFields}항목) / 실제 확인 필요 {rentalRepairReport.unresolved.length}건 / 저장 실패 {rentalRepairReport.failures.length}건</strong>{rentalRepairReport.stopped && <p>일부 매물 미처리: 버튼을 다시 실행하면 누락 항목부터 재점검합니다.</p>}{rentalRepairReport.apiFailures>=5 && <p>건축물대장 연속 조회 실패: 기존 기록 복구만 계속했습니다. API 정상화 후 재실행하세요.</p>}{rentalRepairReport.unresolved.length>0 && <details><summary>실제 확인 필요 매물 전체 보기</summary>{rentalRepairReport.unresolved.map(row=><p key={row.number}>#{row.number} {row.address} — {row.missing.join(', ')}{row.reason ? ' ('+row.reason+')' : ''}</p>)}</details>}{rentalRepairReport.failures.length>0 && <details open><summary>저장 실패 내역</summary>{rentalRepairReport.failures.map((row,i)=><p key={i}>#{row.number} {row.reason}</p>)}</details>}</div>}
                   </div>
                 </div>
 
+                <div className="ai-v3-list-head" style={{display:'flex',flexWrap:'wrap',gap:8,alignItems:'center'}}>
+                  <label>점검 유형 <select value={auditFilter} onChange={e=>{setAuditFilter(e.target.value);setAuditPage(1);}}>
+                  <option value="all">전체 점검</option><option value="price">가격 불일치</option><option value="legal">표시·광고 누락</option><option value="suggested">면적·방향 기본값 확인</option><option value="critical">중요 오류 전체</option>
+                  </select></label>
+                  <label>매물 찾기 <input value={auditSearch} onChange={e=>{setAuditSearch(e.target.value);setAuditPage(1);}} placeholder="매물번호·주소·호실" /></label>
+                  <strong>{filteredAuditRows.length}건</strong>
+                </div>
                 <div className="ai-v3-list">
-                  {aiAuditRows.length ? aiAuditRows.map(({ property, critical, warning, score, level, photoCount }) => (
+                  {filteredAuditRows.length ? filteredAuditRows.slice((currentAuditPage-1)*50,currentAuditPage*50).map(({ property, critical, warning, score, level, photoCount }) => (
                     <article className={`ai-v3-row ${level}`} key={`ai-v3-${property.id}`}>
                       <div className="ai-v3-score"><strong>{score}</strong><span>점</span></div>
                       <div className="ai-v3-main">
@@ -9084,12 +9133,17 @@ if (isStaffMode && currentStaff?.code) {
                         >
                           {String(aiAdPropertyId) === String(property.id) ? '광고작성 열림' : '광고작성'}
                         </button>
-                        <button type="button" className="small-btn" onClick={() => startEdit(property)}>수정</button>
+                        <button type="button" className="small-btn" onClick={() => startEdit(property, true)}>수정</button>
                       </div>
                     </article>
                   )) : <div className="empty-box">점검할 매물이 없습니다.</div>}
                 </div>
 
+                <div className="gumi-import-actions">
+                  <button type="button" disabled={currentAuditPage===1} onClick={()=>setAuditPage(currentAuditPage-1)}>이전</button>
+                  <span>{currentAuditPage} / {auditPageCount}</span>
+                  <button type="button" disabled={currentAuditPage===auditPageCount} onClick={()=>setAuditPage(currentAuditPage+1)}>다음</button>
+                </div>
                 {aiAdProperty && (
                   <section id="ai-v5-ad-panel" className="ai-v5-ad-panel">
                     <div className="ai-v5-ad-head">
@@ -9122,7 +9176,7 @@ if (isStaffMode && currentStaff?.code) {
                         </div>
                         <textarea className="ai-v5-textarea" readOnly value={aiAdCurrent.text} />
                         <div className="ai-v5-copy-row">
-                          <button type="button" className="primary-btn" onClick={() => copyAiAdText(aiAdCurrent.text, aiAdCurrent.label)}>전체 복사</button>
+                          <button type="button" className="primary-btn" disabled={Boolean(aiAdAudit?.critical?.length)} onClick={() => copyAiAdText(aiAdCurrent.text, aiAdCurrent.label)}>전체 복사</button>
                           <a className="small-btn ai-v5-preview-link" href={aiAdDetailUrl} target="_blank" rel="noreferrer">매물 페이지 보기</a>
                           {aiAdCopyStatus && <strong>{aiAdCopyStatus}</strong>}
                         </div>
@@ -11326,8 +11380,7 @@ function buildNaverBlogAd(property) {
   const proposedDirection = !recordedDirection ? defaults.direction : '';
   const draft = {
     ...source,
-    ...(recordedArea || proposedArea ? {area: recordedArea || proposedArea} : {}),
-    ...(proposedDirection ? {direction: proposedDirection, direction_basis: '방 기준'} : {}),
+    ...(recordedArea ? {area: recordedArea} : {}),
     ...(recordedDirection && !source.direction_basis && !source.direction_base && !source.direction_standard ? {direction: formatListingDirection(recordedDirection, source.category, source.main_use)} : {})
   };
   const data = normalizeBlogProperty(draft);
@@ -11571,6 +11624,7 @@ function buildNaverBlogAd(property) {
     .slice(0, 12)
     .map((tag) => `#${tag}`).join(' ');
   const warnings = validateNaverBlogAd({ body, normalized: data });
+  if (rentalTitlePriceConflict(source)) warnings.push('제목·거래가격 불일치: 원본 확인 후 수정하세요.');
   const proposed = [proposedArea && '면적 ' + proposedArea, proposedDirection && '방향 남향(방 기준)'].filter(Boolean);
   if (proposed.length) warnings.push('기본값 실제 매물 확인 필요: ' + proposed.join(', '));
   const missingFields = warnings
@@ -13448,6 +13502,7 @@ JSON.stringify(advertisingProperty)
 
       {activeTab === 'public' && (
         <div className="admin-detail-panel">
+          {propertyQualityWarnings(property).length>0 && <div className="notice warning" role="status"><strong>실제 정보 확인 필요</strong><span>{propertyQualityWarnings(property).join(' · ')}</span>{rentalTitlePriceConflict(property)&&<p>가격이 일치할 때까지 고객 검색·상세 화면에서 제외됩니다.</p>}</div>}
           <InfoLine label="가격" value={(property.category?.includes('매매') || property.trade_type === '매매') ? `매매가 ${property.sale_price || '-'}` : `보증금 ${property.deposit || '-'} / 월세 ${property.rent || '-'}`} />
           <InfoLine label="위치" value={property.address} />
           <InfoLine label="한줄 요약" value={property.summary} />
