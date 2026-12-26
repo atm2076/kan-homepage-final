@@ -1,3 +1,4 @@
+import { publicLegalDisclosures } from './publicLegalDisclosures.js';
 // Property price comparison uses only an explicit price pair in a rental
 // title and separately recorded monetary fields. Combined rent + management
 // titles are legitimate when the documented separate fee exactly matches.
@@ -30,4 +31,11 @@ export function propertyQualityWarnings(p={}) {
     ...(approximateAreaReview(p)?['전용면적 기본값 여부 실제 확인']:[]),
     ...(suggestedDirectionReview(p)?['방향 기본값 여부 실제 확인']:[])
   ];
+}
+
+// Existing public records may be incomplete. Never ask crawlers to index them.
+export function canIndexListing(p={}) {
+  return p.status==='published' && p.availability_status==='active' &&
+    p.review_state==='approved' && p.ad_visibility==='공개' &&
+    !rentalTitlePriceConflict(p) && publicLegalDisclosures(p).missing.length===0;
 }

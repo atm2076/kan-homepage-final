@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
-import { formatListingMaintenance, buildListingSeoTitle } from '../api/listing-seo.js';
+import { formatListingMaintenance, buildListingSeoTitle, injectSnapshot } from '../api/listing-seo.js';
 
 assert.equal(formatListingMaintenance('관리비 10만원 별도'), '관리비 10만원 별도');
 assert.equal(formatListingMaintenance('10만원 별도'), '관리비 10만원 별도');
@@ -150,3 +150,15 @@ assert.equal(offlineListing.status, 503);
 const offlineHome = await visit('/');
 assert.equal(offlineHome.status, 200);
 console.log('Homepage final polish: SW cache, truthful listings, fees and blog link OK');
+
+const homeHtml=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+assert(homeHtml.includes('home-static-fallback'));
+assert(homeHtml.includes('<h1>구미 원룸·투룸'));
+assert(homeHtml.includes('href="/gumi-one-room"'));
+const detailHtml=injectSnapshot(homeHtml,'<main id="seo-listing-snapshot"><h1>매물</h1></main>');
+assert(!detailHtml.includes('home-static-fallback'));
+assert(detailHtml.includes('<div id="root"><main id="seo-listing-snapshot">'));
+assert(main.includes('customer-mobile-contact'));
+const { makeSummary } = await import('../api/building-ledger.js');
+assert.equal(makeSummary({indrMechUtcnt:0,oudrMechUtcnt:0,indrAutoUtcnt:0,oudrAutoUtcnt:0}).주차대수,'0');
+assert.equal(makeSummary({indrMechUtcnt:0}).주차대수,'');

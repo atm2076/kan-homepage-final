@@ -1894,7 +1894,7 @@ async function handleQuickDeleteProperty(property) {
             <div className={`notice ${detailError === LISTING_UNAVAILABLE_MESSAGE ? 'warning' : 'error'}`} role="status">
               <strong>{detailError === LISTING_UNAVAILABLE_MESSAGE ? '공개 매물 안내' : '매물 조회 안내'}</strong>
               <span>{detailError}</span>
-              <button type="button" className="small-btn" onClick={returnToCustomerList}>다른 매물 보기</button>
+              <button type="button" className="small-btn" onClick={returnToCustomerList}>다른 매물 보기</button><a className="small-btn" href={`tel:${OFFICE.phone}`}>전화로 다른 매물 문의</a>
             </div>
           )}
           {!detailLoading && activeCustomerDetailProperty && (
@@ -1923,7 +1923,7 @@ async function handleQuickDeleteProperty(property) {
   }
 
   return (
- <div className={isAdminRoute && adminOpen ? 'admin-app-mode' : undefined}>
+ <div className={isAdminRoute ? (adminOpen ? 'admin-app-mode' : undefined) : 'customer-home-page'}>
     <Header
   portalMode={portalMode}
   isAdminRoute={isAdminRoute}
@@ -1991,7 +1991,7 @@ async function handleQuickDeleteProperty(property) {
 
     </main>
       <Footer />
-      {!isAdminRoute && <AIConsultation />}
+      {!isAdminRoute && <><nav className="customer-mobile-contact" aria-label="매물 상담"><a href={`tel:${OFFICE.phone}`}>전화상담</a><a href={`sms:${OFFICE.phone}?body=${encodeURIComponent('안녕하세요. 칸 홈페이지에서 보고 문의드립니다. 희망 지역/매물 종류/보증금·월세/입주일: ')}`}>문자로 조건 보내기</a></nav><AIConsultation /></>}
       {adminOpen && (
         <AdminModal
           mode={portalMode}
@@ -2073,7 +2073,7 @@ function Header({ portalMode, isAdminRoute, onOpenAdmin }) {
 
         <div className="hero-actions">
           <a className="primary-btn" href={`tel:${OFFICE.phone}`}>전화상담 {OFFICE.phone}</a>
-          <a className="secondary-btn" href={`sms:${OFFICE.phone}`}>문자문의</a>
+          <a className="secondary-btn" href={`sms:${OFFICE.phone}?body=${encodeURIComponent('안녕하세요. 홈페이지 보고 문의드립니다. 희망 지역/매물 종류/보증금·월세/입주일: ')}`}>문자로 조건 보내기</a>
         </div>
       </div>
 
@@ -9089,7 +9089,7 @@ if (isStaffMode && currentStaff?.code) {
                     <button type="button" className="primary-btn" disabled={rentalRepairBusy} onClick={()=>repairRecordedRentalFacts(false)}>{rentalRepairBusy ? '전체 임대 매물 복구 중' : '전체 임대 매물 일괄 복구 (건축물대장 포함)'}</button>
                     <button type="button" className="small-btn" disabled={rentalRepairBusy} onClick={()=>repairRecordedRentalFacts(true)}>실사진 확인 표시 오류 정리</button>
                     <p className="muted">옵션·방/욕실·해당 층은 추정하여 저장하지 않습니다. 기존 기록이나 확인된 자료만 사용합니다.</p>
-                    <p className="muted">공식 건축물대장으로 주용도·사용승인일·총층수·주차대수를 보완하고, 호실별 정보는 동일 매물의 기존 기록에서만 복구합니다. 기존 값과 공개 상태는 유지합니다.</p>
+                    <p className="muted">공식 건축물대장으로 주용도·사용승인일·총층수·주차대수를 보완하고, 호실별 정보는 동일 매물의 기존 기록에서만 복구합니다. 기존 값과 공개 상태는 유지합니다. 관리비·입주일·호실 전용면적·방향은 공적 대장에 없으므로 기존 확인 자료에서만 복구합니다.</p>
                     {rentalRepairBusy && <><p role="status">{rentalRepairProgress}</p><button type="button" className="small-btn" onClick={()=>{rentalRepairStop.current=true;setRentalRepairProgress('현재 주소 처리 후 중단합니다…');}}>중단</button></>}
                     {rentalRepairReport && <div><strong>전체 {rentalRepairReport.total}건 / 처리 {rentalRepairReport.processed}건 / 대장 조회 성공 {rentalRepairReport.ledgerSuccess}개 주소 / 복구 {rentalRepairReport.repaired}건 ({rentalRepairReport.changedFields}항목) / 실제 확인 필요 {rentalRepairReport.unresolved.length}건 / 저장 실패 {rentalRepairReport.failures.length}건</strong>{rentalRepairReport.stopped && <p>일부 매물 미처리: 버튼을 다시 실행하면 누락 항목부터 재점검합니다.</p>}{rentalRepairReport.apiFailures>=5 && <p>건축물대장 연속 조회 실패: 기존 기록 복구만 계속했습니다. API 정상화 후 재실행하세요.</p>}{rentalRepairReport.unresolved.length>0 && <details><summary>실제 확인 필요 매물 전체 보기</summary>{rentalRepairReport.unresolved.map(row=><p key={row.number}>#{row.number} {row.address} — {row.missing.join(', ')}{row.reason ? ' ('+row.reason+')' : ''}</p>)}</details>}{rentalRepairReport.failures.length>0 && <details open><summary>저장 실패 내역</summary>{rentalRepairReport.failures.map((row,i)=><p key={i}>#{row.number} {row.reason}</p>)}</details>}</div>}
                   </div>
