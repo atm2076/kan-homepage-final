@@ -38,6 +38,19 @@ assert(main.includes('verifyOwnerSession(data.session)'));
 assert(main.includes('const rawList = data || [];'));
 assert(main.includes('import.meta.env.DEV && canManageAll ? sampleProperties : []'));
 assert(main.includes("blog: 'https://blog.naver.com/atm750'"));
+// Owner's existing-listing workflow must be reachable from both read-only views.
+assert(main.includes('onClick={() => startEdit(lookupResult, true)}'));
+assert(main.includes('onEdit={canEditExisting ? (property) => startEdit(property, true) : undefined}'));
+assert(main.includes("typeof onEdit === 'function'"));
+assert(main.includes('onClick={() => onEdit(property)}>매물 수정'));
+assert(main.includes('if (!property?.id || (isAdminMode && !canEditExisting))'));
+assert(main.includes('directEditReturnRef.current = canEditExisting && returnToDetail;'));
+assert(main.includes("supabase.from('properties').update(payload).eq('id', editingId)"));
+assert(main.includes("if (returnToDetail) verifiedEditRecord = saved;"));
+assert(main.includes('setAdminDetailProperty(verifiedEditRecord);'));
+assert(main.includes('legalDisclosure.missing.join'));
+assert(main.includes('publicLegalDisclosures(form).missing.join'));
+
 
 // 직원 등록 화면은 기존 한 화면 간단등록으로 유지합니다.
 assert(main.includes('const STAFF_REGISTRATION_CLASSIC = true;'));
