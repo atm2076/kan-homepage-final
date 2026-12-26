@@ -4701,6 +4701,7 @@ function AdminModal({ mode, setMode, isAdmin, setIsAdmin, onClose, properties, r
     : emptyForm);
   const [bulkText, setBulkText] = useState('');
   const [editingId, setEditingId] = useState(null);
+  const directEditReturnRef = useRef(false);
   const [rentalRepairBusy, setRentalRepairBusy] = useState(false);
   const [rentalRepairReport, setRentalRepairReport] = useState(null);
   const rentalRepairStop = useRef(false);
@@ -6131,7 +6132,11 @@ function handleBlogPublishCopy(label, text) {
   if (!approveAdvertisementCopy(blogPublishData, setStatus)) return;
   handleCopy(label, text);
 }
-function startEdit(property) {
+function startEdit(property, returnToDetail = false) {
+  if (!property?.id || (isAdminMode && !canEditExisting)) {
+    setStatus('수정할 매물 또는 대표 관리자 권한을 확인해주세요.');
+    return;
+  }
   if (
     isStaffMode &&
     (
@@ -6147,6 +6152,7 @@ if (isAdminMode) {
   selectAdminView('register');
 }
 
+directEditReturnRef.current = canEditExisting && returnToDetail;
 setEditingId(property.id);
 setStaffView('register');
 setStaffStep(0);
@@ -6208,6 +6214,7 @@ setEntryMode(isStaffMode ? 'simple' : 'detail');
   }
 
   function resetForm() {
+    directEditReturnRef.current = false;
     const nextForm = {
       ...emptyForm,
       status: 'published',
@@ -6248,6 +6255,16 @@ setEntryMode(isStaffMode ? 'simple' : 'detail');
     setSelectedAddressItem(null);
     setDetailFieldsOpen(false);
     setStatus('새 매물 등록 상태입니다.');
+  }
+  function cancelExistingEdit() {
+    const returnProperty = canEditExisting && directEditReturnRef.current ? adminDetailProperty : null;
+    resetForm();
+    if (returnProperty?.id) {
+      selectAdminView('manage');
+      setAdminDetailProperty(returnProperty);
+      setAdminDetailTab('public');
+      setStatus('수정을 취소했습니다. 기존 매물은 변경되지 않았습니다.');
+    }
   }
   function autoEditPhoto(file, { enhanceLevel = 'none' } = {}) {
     return new Promise((resolve, reject) => {
@@ -7273,9 +7290,11 @@ const request = editingId && canEditExisting
       setStatus(`저장 실패: ${error.message}`);
       return;
     }
+    let verifiedEditRecord = null;
     if (editingId) {
       const fields = ['title','category','trade_type','address','area','direction','room_bath','parking','move_in','approval_date','main_use','floor_info','floor_count','total_floor_info','maintenance_fee','maintenance_includes','sale_price','deposit','rent','description','legal_notice','status','land_area','building_area','total_area'];
-      let read = supabase.from('properties').select(['id', ...fields].join(',')).eq('id', editingId);
+      const returnToDetail = canEditExisting && directEditReturnRef.current;
+      let read = supabase.from('properties').select(returnToDetail ? '*' : ['id', ...fields].join(',')).eq('id', editingId);
       if (isStaffMode) read = read.eq('staff_code', currentStaff.code);
       const {data: saved, error: readError} = await read.maybeSingle();
       const mismatch = saved ? fields.filter(key => String(saved[key] ?? '').trim() !== String(payload[key] ?? '').trim()) : [];
@@ -7283,6 +7302,7 @@ const request = editingId && canEditExisting
         setStatus('수정 저장을 확인하지 못했습니다. ' + (mismatch.length ? '불일치: ' + mismatch.join(', ') : '권한 또는 저장 상태를 확인하세요.'));
         return;
       }
+      if (returnToDetail) verifiedEditRecord = saved;
     }
 
     if (isStaffMode) {
@@ -7299,6 +7319,12 @@ const request = editingId && canEditExisting
     const successMessage = isStaffMode ? (editingId ? '수정 저장 및 확인 완료. 대표 재검수 후 공개됩니다.' : '임시저장 완료되었습니다. 대표 검수 후 홈페이지에 노출됩니다.') : (editingId ? '수정 완료되었습니다.' : '등록 완료되었습니다.');
     resetForm();
     await reload();
+    if (verifiedEditRecord) {
+      selectAdminView('manage');
+      setAdminDetailProperty(verifiedEditRecord);
+      setAdminDetailTab('public');
+      requestAnimationFrame(() => document.querySelector('.admin-property-tabs')?.scrollIntoView({ block: 'start' }));
+    }
     setStatus(successMessage);
 
 if (isStaffMode && currentStaff?.code) {
@@ -7635,10 +7661,31 @@ if (isStaffMode && currentStaff?.code) {
               <ViewingRequestsAdmin supabase={supabase} onCount={setViewingRequestCount} />
             ) : (
             <form className="property-form" onSubmit={saveProperty}>
-              <div className="form-topline">
-                <h3>{editingId ? '매물 수정' : isStaffMode ? '직원 간단등록' : '간단 매물 등록'}</h3>
-                <button type="button" className="small-btn" onClick={resetForm}>새 등록</button>
+              <div className="form-topline" style={{ flexWrap: 'wrap' }}>
+                <div>
+                  <h3>{editingId ? '매물 수정' : isStaffMode ? '직원 간단등록' : '간단 매물 등록'}</h3>
+                  {editingId && canEditExisting && (
+                    <p className="muted">매물번호 {getPublicPropertyNumber(adminDetailProperty || {}) || '-'} · {adminDetailProperty?.title || '선택한 매물'}</p>
+                  )}
+                </div>
+                {editingId && canEditExisting ? (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                    <button type="submit" className="primary-btn">수정 저장</button>
+                    <button type="button" className="small-btn" onClick={cancelExistingEdit}>수정 취소</button>
+                  </div>
+                ) : <button type="button" className="small-btn" onClick={resetForm}>새 등록</button>}
               </div>
+              {editingId && canEditExisting && (
+                <>
+                  {publicLegalDisclosures(form).missing.length > 0 && (
+                    <div className="notice warning" role="status">
+                      <strong>확인할 표시·광고 항목</strong>
+                      <span>{publicLegalDisclosures(form).missing.join(', ')}</span>
+                    </div>
+                  )}
+                  {status && <p className="status-text" role="status">{status}</p>}
+                </>
+              )}
 
               {isStaffMode && (
                 <div className="notice warning compact-notice">
@@ -8946,6 +8993,9 @@ if (isStaffMode && currentStaff?.code) {
                         </dd>
                       </div>
                     </dl>
+                    <button type="button" className="admin-property-lookup-detail" onClick={() => startEdit(lookupResult, true)}>
+                      매물 수정
+                    </button>
                     <button
                       type="button"
                       className="admin-property-lookup-detail"
@@ -9215,7 +9265,13 @@ if (isStaffMode && currentStaff?.code) {
         )}
       </section>
     )}
-    <AdminPropertyTabs property={adminDetailProperty} activeTab={adminDetailTab} setActiveTab={setAdminDetailTab} />
+    {status && adminDetailProperty && <p className="status-text" role="status">{status}</p>}
+    <AdminPropertyTabs
+      property={adminDetailProperty}
+      activeTab={adminDetailTab}
+      setActiveTab={setAdminDetailTab}
+      onEdit={canEditExisting ? (property) => startEdit(property, true) : undefined}
+    />
 
 {(adminView === 'review'
   ? properties.filter((property) => (property.status || 'pending') === 'pending')
@@ -13324,7 +13380,7 @@ async function handleFacebookShare() {
     </>
   );
 }
-function AdminPropertyTabs({ property, activeTab, setActiveTab }) {
+function AdminPropertyTabs({ property, activeTab, setActiveTab, onEdit }) {
   const [daangnOpen, setDaangnOpen] = useState(false);
   const [daangnHelperOpen, setDaangnHelperOpen] = useState(false);
 const [blogOpen, setBlogOpen] = useState(false);
@@ -13359,6 +13415,7 @@ JSON.stringify(advertisingProperty)
     return <div className="admin-property-tabs empty-box">관리할 매물을 선택하면 공개정보와 비공개정보를 탭으로 확인할 수 있습니다.</div>;
   }
 
+  const legalDisclosure = publicLegalDisclosures(property);
   const tabs = [
     { key: 'public', label: '공개정보' },
     { key: 'memo', label: '비공개 메모' },
@@ -13372,8 +13429,14 @@ JSON.stringify(advertisingProperty)
         <div>
           <p className="eyebrow">ADMIN DETAIL</p>
           <h3>{property.title || '선택한 매물'}</h3>
+          <p className="muted">매물번호 {getPublicPropertyNumber(property) || '발급 대기'}</p>
         </div>
-        {hasPrivateAdminInfo(property) && <span className="memo-dot">메모 있음</span>}
+        <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+          {hasPrivateAdminInfo(property) && <span className="memo-dot">메모 있음</span>}
+          {typeof onEdit === 'function' && (
+            <button type="button" className="primary-btn" onClick={() => onEdit(property)}>매물 수정</button>
+          )}
+        </div>
       </div>
       <div className="admin-detail-tab-buttons">
         {tabs.map((tab) => (
@@ -13394,7 +13457,19 @@ JSON.stringify(advertisingProperty)
           <InfoLine label="위치 설명" value={property.location_description} multiline />
           <InfoLine label="추천 대상" value={property.recommended_for} multiline />
           <InfoLine label="사진 설명" value={property.photo_captions} multiline />
-          <InfoLine label="표시·광고 사항" value={property.legal_notice} multiline />
+          <div className="admin-section-block">
+            <h4>중개대상물 표시·광고 정보</h4>
+            {legalDisclosure.missing.length > 0 && (
+              <div className="notice warning" role="status">
+                <strong>미확인 표시사항</strong>
+                <span>{legalDisclosure.missing.join(', ')}</span>
+              </div>
+            )}
+            {legalDisclosure.rows.map(([label, value]) => (
+              <InfoLine key={label} label={label} value={value} />
+            ))}
+            <InfoLine label="추가 표시·광고 고지" value={property.legal_notice} multiline />
+          </div>
         </div>
       )}
 
