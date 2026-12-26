@@ -1,3 +1,4 @@
+import { rentalTitlePriceConflict } from '../src/propertyQuality.js';
 import crypto from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
 import {
@@ -70,7 +71,7 @@ async function searchProperties(service, conditions) {
     p_parking_required: Boolean(conditions.parkingRequired)
   });
   if (error) throw error;
-  return (data || []).map(toAiPublicProperty);
+  return (data || []).filter(p=>!rentalTitlePriceConflict(p)).map(toAiPublicProperty);
 }
 
 async function getPublicPropertiesByNumbers(service, numbers) {
@@ -80,7 +81,7 @@ async function getPublicPropertiesByNumbers(service, numbers) {
     .eq('status', 'published').eq('availability_status', 'active')
     .eq('ad_visibility', '공개').eq('review_state', 'approved');
   if (error) throw error;
-  return (data || []).map(toAiPublicProperty);
+  return (data || []).filter(p=>!rentalTitlePriceConflict(p)).map(toAiPublicProperty);
 }
 
 async function getPublicPropertyById(service, id) {
@@ -89,7 +90,7 @@ async function getPublicPropertyById(service, id) {
     .eq('id', id).eq('status', 'published').eq('availability_status', 'active')
     .eq('ad_visibility', '공개').eq('review_state', 'approved').maybeSingle();
   if (error) throw error;
-  return data ? toAiPublicProperty(data) : null;
+  return data && !rentalTitlePriceConflict(data) ? toAiPublicProperty(data) : null;
 }
 
 function makeSnapshot(property) {
