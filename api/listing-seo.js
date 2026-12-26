@@ -1,3 +1,4 @@
+import { rentalTitlePriceConflict } from '../src/propertyQuality.js';
 import { createClient } from '@supabase/supabase-js';
 import { publicLegalDisclosures, recoverRentalFacts, normalizeMaintenanceText, PUBLIC_AD_FACT_COLUMNS } from '../src/publicLegalDisclosures.js';
 
@@ -353,7 +354,7 @@ export default async function handler(req, res) {
       throw error;
     }
 
-    const property = rawProperty ? recoverRentalFacts(rawProperty) : null;
+    const property = rawProperty && !rentalTitlePriceConflict(rawProperty) ? recoverRentalFacts(rawProperty) : null;
     const shellHtml = await getShellHtml();
 
     const canonical =
