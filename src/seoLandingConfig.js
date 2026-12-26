@@ -1,3 +1,4 @@
+import { rentalTitlePriceConflict } from './propertyQuality.js';
 export const SEO_LANDING_PAGES = [
   {
     slug: 'gumi-one-room',
@@ -285,7 +286,7 @@ function normalized(value) {
 
 export function matchesSeoLanding(page, property) {
   if (!page || !property) return false;
-  if (property.status !== 'published' || property.availability_status !== 'active'
+  if (rentalTitlePriceConflict(property) || property.status !== 'published' || property.availability_status !== 'active'
     || property.review_state !== 'approved' || property.ad_visibility !== '공개') return false;
   const address = normalized(property.address);
   if (/칠곡군|김천시|포항시|대구광역시/u.test(address)) return false;

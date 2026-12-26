@@ -43,7 +43,7 @@ assert.equal(sanitizeGumiVacancyText(sample).includes('9999'), false);
 assert.equal(normalizeGumiPropertyType('미투'), '미니투룸');
 assert.equal(parseGumiMoney('관리비 없음'), 0);
 
-const result = parseGumiVacancyMarkdown(sample);
+const result = parseGumiVacancyMarkdown(sample, { now: new Date('2026-08-15') });
 assert.equal(result.totalCount, 3);
 assert.equal(result.recent90Count, 2);
 assert.equal(result.readyCount, 2);
@@ -80,3 +80,22 @@ const cappedResult = parseGumiVacancyMarkdown(`${thousand}\n${thousand}`);
 assert.equal(cappedResult.totalCount, 1000);
 
 console.log('gumi vacancy parser tests: ok');
+const raw = [
+  '월세\t구미시 인의동 100-1\t테스트\t301\t원룸\t100/20\t\t문의\t010-0000-0000\n중개\t1234/5678\t\t26-12-01',
+  '월세 전세\t칠곡군 석적읍 중리 10-2\t테스트\t201\t미투\t200/30\t\t\t\n\t\t26-12-02',
+  '전세\t구미시 진평동 100-2\t테스트\t302\t투룸\t5000/0\t\t\t\n\t\t26-12-03',
+  '월세\t구미시 진평동 100-3\t테스트\t\t원룸\t100/20\t\t\t\n\t\t26-12-04',
+].join('\n');
+const table = parseGumiVacancyMarkdown(raw,{now:new Date('2026-12-26')});
+assert.equal(table.totalCount,4);
+assert.equal(table.readyCount,2);
+assert.equal(table.records[1].normalizedAddress,'칠곡군 석적읍 중리 10-2');
+assert.equal(table.records[0].rentAmount,20);
+assert.equal(table.records[2].canonicalIdentity,null);
+assert.equal(table.records[3].canonicalIdentity,null);
+assert.ok(!JSON.stringify(table).includes('010-0000-0000'));
+assert.ok(!JSON.stringify(table).includes('1234/5678'));
+assert.equal(parseGumiVacancyMarkdown(raw,{maxRecords:2}).overflowCount,2);
+const duplicate=parseGumiVacancyMarkdown(raw.split('\n').slice(0,2).join('\n')+'\n'+raw.split('\n').slice(0,2).join('\n').replace('100/20','200/20'));
+assert.equal(duplicate.readyCount,0);
+console.log('tabular import regression tests: ok');

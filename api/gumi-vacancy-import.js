@@ -1,11 +1,14 @@
 import { createClient } from '@supabase/supabase-js';
+import { createCanonicalIdentity, normalizeGumiAddress, normalizeGumiUnit, normalizeGumiPropertyType } from '../src/gumiVacancyParser.js';
+import { publicLegalDisclosures, PUBLIC_AD_FACT_COLUMNS } from '../src/publicLegalDisclosures.js';
+import { rentalTitlePriceConflict } from '../src/propertyQuality.js';
 
 const MAX_CHUNK_RECORDS = 1000;
 const MAX_REQUEST_BYTES = 2_500_000;
 const QUICK_PUBLIC_REQUIRED_FIELDS = ['address', 'real_unit', 'category', 'deposit', 'rent', 'maintenance_fee', 'area', 'floor_info', 'direction', 'parking', 'move_in', 'approval_date', 'legal_notice'];
 
 function missingQuickPublicFields(property = {}) {
-  return QUICK_PUBLIC_REQUIRED_FIELDS.filter((field) => !String(property[field] ?? '').trim());
+  return [...new Set([...QUICK_PUBLIC_REQUIRED_FIELDS.filter((field) => !String(property[field] ?? '').trim()), ...publicLegalDisclosures(property).missing, ...(rentalTitlePriceConflict(property)?['제목·거래가격 불일치']:[])])];
 }
 
 function send(res, status, payload) {
@@ -45,8 +48,8 @@ async function requireImportAdmin(req, service) {
 const LEDGER_COLUMNS = 'id,address,approval_date,main_use,structure,floor_count,basement_floor_count,total_floor_info,parking,building_name,land_area,updated_at';
 const LEDGER_REQUIRED = ['approval_date','main_use','structure','floor_count','total_floor_info','parking'];
 const blank = value => value == null || String(value).trim() === '';
-const cleanAddress = value => String(value || '').replace(/\([^)]*\)/gu,'').trim().replace(/^(?:경상북도|경북)\s*/u,'').replace(/^구미시\s*/u,'').replace(/\s+/gu,'').replace(/－/gu,'-');
-const inGumi = value => /(?:^|\s)구미시(?:\s|$)/u.test(String(value || ''));
+const cleanAddress = value => String(value || '').replace(/\([^)]*\)/gu,'').trim().replace(/^(?:경상북도|경북)\s*/u,'').replace(/\s+/gu,'').replace(/－/gu,'-');
+const inGumi = value => /(?:^|\s)(?:구미시|칠곡군)(?:\s|$)/u.test(String(value || ''));
 const textValue = value => value == null ? '' : String(value).trim();
 const numberText = value => !blank(value) && Number.isFinite(Number(value)) && Number(value)>=0 ? String(Number(value)) : '';
 async function readJson(url) {
@@ -82,14 +85,14 @@ async function lookupLedger(address) {
   const key=cleanAddress(address);
   if (!key || !/\d/u.test(key)) throw new Error('번지 주소 확인 필요');
   const juso=new URL('https://business.juso.go.kr/addrlink/addrLinkApi.do');
-  Object.entries({confmKey:process.env.JUSO_API_KEY,currentPage:'1',countPerPage:'100',keyword:'구미시 '+String(address).replace(/^(?:경상북도|경북)\s*/u,'').replace(/^구미시\s*/u,''),resultType:'json'}).forEach(([k,v])=>juso.searchParams.set(k,v));
+  Object.entries({confmKey:process.env.JUSO_API_KEY,currentPage:'1',countPerPage:'100',keyword:String(address).replace(/^(?:경상북도|경북)\s*/u,''),resultType:'json'}).forEach(([k,v])=>juso.searchParams.set(k,v));
   const jd=await readJson(juso);
   if (jd.results?.common?.errorCode!=='0') throw new Error('주소 API 조회 실패');
   const matches=(jd.results?.juso || []).filter(a=>[a.roadAddr,a.jibunAddr].some(v=>inGumi(v)&&cleanAddress(v)===key));
   const unique=new Map(matches.map(a=>[[a.admCd,a.lnbrMnnm,a.lnbrSlno,a.mtYn].join('|'),a]));
   if(unique.size!==1) throw new Error('주소 일치 결과 없음 또는 여러 필지');
   const a=[...unique.values()][0];
-  if (!/^47190\d{5}$/u.test(String(a.admCd)) || !/^\d+$/u.test(String(a.lnbrMnnm))) throw new Error('법정동 코드 확인 필요');
+  if (!/^(?:47190|47850)\d{5}$/u.test(String(a.admCd)) || !/^\d+$/u.test(String(a.lnbrMnnm))) throw new Error('법정동 코드 확인 필요');
   const url=new URL('https://apis.data.go.kr/1613000/BldRgstHubService/getBrTitleInfo');
   Object.entries({serviceKey:process.env.BUILDING_HUB_API_KEY,sigunguCd:a.admCd.slice(0,5),bjdongCd:a.admCd.slice(5,10),platGbCd:String(a.mtYn)==='1'?'1':'0',bun:String(a.lnbrMnnm).padStart(4,'0'),ji:String(a.lnbrSlno||'0').padStart(4,'0'),pageNo:'1',numOfRows:'100',_type:'json'}).forEach(([k,v])=>url.searchParams.set(k,v));
   const data=await readJson(url), body=data.response?.body;
@@ -131,11 +134,44 @@ export default async function handler(req, res) {
       return send(res, 200, {ok:true, authorized:true});
     }
     if (action === 'create_batch') {
+      const {data: existing,error: existingError} = await service.from('gumi_import_batches').select('*').eq('created_by',auth.user.id).eq('status','open').order('started_at',{ascending:false}).limit(1);
+      if (existingError) throw existingError;
+      if (existing?.length) return send(res,409,{ok:false,error:'열린 작업이 있습니다. 열린 작업 재개에서 선택하거나 기존 매물 유지 종료 후 새로 시작하세요.'});
       const { data, error } = await service.rpc('gumi_create_import_batch', { p_user_id: auth.user.id });
       if (error) throw error;
       return send(res, 200, { ok: true, batch: data });
     }
 
+    if (action === 'list_open_batches') {
+      const {data,error} = await service.from('gumi_import_batches').select('id,status,chunk_count,total_count,new_count,updated_count,duplicate_count,error_count,started_at').eq('created_by',auth.user.id).eq('status','open').order('started_at',{ascending:false});
+      if(error) throw error;
+      return send(res,200,{ok:true,batches:data||[]});
+    }
+    let ownedBatch = null;
+    if (['get_batch','import_chunk','finalize_preview','finalize','close_keep_existing','list_batch_review'].includes(action)) {
+      const {data,error}=await service.from('gumi_import_batches').select('*').eq('id',body.batchId).eq('created_by',auth.user.id).maybeSingle();
+      if(error) throw error;
+      if(!data) return send(res,404,{ok:false,error:'해당 관리자 작업을 찾을 수 없습니다.'});
+      if(!['get_batch','list_batch_review'].includes(action) && data.status!=='open') return send(res,409,{ok:false,error:'이미 종료된 작업입니다.'});
+      ownedBatch=data;
+    }
+    if (action === 'close_keep_existing') {
+      if (body.confirmation !== '기존 매물 유지') return send(res,400,{ok:false,error:'확인 문구가 일치하지 않습니다.'});
+      // cancelled means the full snapshot comparison was not completed;
+      // earlier chunk writes remain, and no listings become missing.
+      const {data,error}=await service.from('gumi_import_batches').update({status:'cancelled',completed_at:new Date().toISOString()}).eq('id',ownedBatch.id).eq('status','open').select('*').maybeSingle();
+      if(error) throw error;
+      if(!data) return send(res,409,{ok:false,error:'작업 상태가 변경됐습니다.'});
+      return send(res,200,{ok:true,batch:data});
+    }
+    if(action==='list_batch_review') {
+      const {data,error}=await service.from('gumi_import_batch_items').select('id,action,sanitized_payload').eq('batch_id',ownedBatch.id).in('action',['duplicate_review','error']).order('id',{ascending:true}).limit(1000);
+      if(error) throw error;
+      return send(res,200,{ok:true,rows:(data||[]).map(item=>{
+        const p=item.sanitized_payload||{};
+        return {id:item.id,rowNumber:p.rowNumber,address:p.address,unit:p.unit,sourcePropertyType:p.sourcePropertyType,depositAmount:p.depositAmount,rentAmount:p.rentAmount,errors:p.errors||[]};
+      })});
+    }
     if (action === 'get_batch') {
       const { data, error } = await service
         .from('gumi_import_batches')
@@ -164,21 +200,27 @@ export default async function handler(req, res) {
       if (!records.length || records.length > MAX_CHUNK_RECORDS) {
         return send(res, 400, { ok: false, error: 'chunk는 1~1,000건이어야 합니다.' });
       }
-      const safeRecords = records.map((record) => ({
-        rowNumber: record.rowNumber,
-        address: record.address,
-        normalizedAddress: record.normalizedAddress,
-        unit: record.unit,
-        sourcePropertyType: record.sourcePropertyType,
-        depositAmount: record.depositAmount,
-        rentAmount: record.rentAmount,
-        managementFeeAmount: record.managementFeeAmount,
-        sourceRegisteredAt: record.sourceRegisteredAt,
-        sourceIntSeq: record.sourceIntSeq,
-        canonicalIdentity: record.canonicalIdentity,
-        disposition: record.disposition,
-        errors: Array.isArray(record.errors) ? record.errors.slice(0, 10) : []
-      }));
+      const safeRecords = records.map((record,index) => {
+        // Trust no free-form text or client-supplied identity in the write API.
+        const address = String(record.address||'').trim();
+        const safeAddress = /^(?:(?:경상북도|경북)\s+)?(?:구미시|칠곡군)\s+[가-힣0-9·.\s()-]+?\s+\d+(?:-\d+)?(?:\s*\([가-힣]+\))?$/u.test(address) && address.length<160 ? address : '';
+        const unit = normalizeGumiUnit(record.unit);
+        const sourcePropertyType = normalizeGumiPropertyType(record.sourcePropertyType);
+        const normalizedAddress = normalizeGumiAddress(safeAddress);
+        const parseAmount = v => typeof v==='number' && Number.isFinite(v) && v>=0 ? v : null;
+        const depositAmount=parseAmount(record.depositAmount),rentAmount=parseAmount(record.rentAmount),managementFeeAmount=parseAmount(record.managementFeeAmount);
+        const date=String(record.sourceRegisteredAt||'');
+        const parsed=new Date(date+'T00:00:00Z');
+        const sourceRegisteredAt=/^20\d{2}-\d{2}-\d{2}$/u.test(date)&&Number.isFinite(parsed.getTime())&&parsed.toISOString().slice(0,10)===date ? date : null;
+        const errors = Array.isArray(record.errors) ? record.errors.filter(v=>typeof v==='string'&&/^[a-z_]{1,50}$/u.test(v)).slice(0,10) : [];
+        if(!safeAddress||!unit||!sourcePropertyType||depositAmount===null||rentAmount===null||!(rentAmount>0)||!sourceRegisteredAt) errors.push('server_validation');
+        const ready=record.disposition==='ready'&&!errors.length;
+        const canonicalIdentity=ready?createCanonicalIdentity({normalizedAddress,normalizedUnit:unit,sourcePropertyType}):null;
+        return {rowNumber:ownedBatch.chunk_count*MAX_CHUNK_RECORDS+index+1,address:safeAddress,normalizedAddress,unit,sourcePropertyType,
+          depositAmount,rentAmount,managementFeeAmount,sourceRegisteredAt,
+          sourceIntSeq:ready&&Number.isSafeInteger(record.sourceIntSeq)&&record.sourceIntSeq>0?record.sourceIntSeq:null,
+          canonicalIdentity,disposition:canonicalIdentity?'ready':'duplicate_review',errors};
+      });
       const { data, error } = await service.rpc('gumi_import_chunk', {
         p_batch_id: body.batchId,
         p_items: safeRecords
@@ -190,15 +232,16 @@ export default async function handler(req, res) {
     if (action === 'finalize_preview') {
       const { data, error } = await service.rpc('gumi_batch_finalize_preview', { p_batch_id: body.batchId });
       if (error) throw error;
-      return send(res, 200, { ok: true, preview: data });
+      return send(res, 200, { ok: true, preview: {...data, unresolvedCount:Number(ownedBatch.duplicate_count||0)+Number(ownedBatch.error_count||0)} });
     }
 
     if (action === 'finalize') {
-      const force = Boolean(body.force);
+      const force = true;
       const confirmation = String(body.confirmation || '');
-      if (force && confirmation !== '전체 가져오기 완료') {
-        return send(res, 400, { ok: false, error: '강한 확인 문구가 일치하지 않습니다.' });
+      if (confirmation !== '전체 가져오기 완료' || Number(body.confirmedTotal)!==Number(ownedBatch.total_count) || ownedBatch.total_count<=0) {
+        return send(res,400,{ok:false,error:'실제 전체 자료 건수와 최종 확인 문구를 입력하세요.'});
       }
+      if (Number(ownedBatch.duplicate_count||0)+Number(ownedBatch.error_count||0)>0) return send(res,409,{ok:false,error:'검수 필요 자료가 남아 있어 기존 매물을 missing 처리할 수 없습니다. 기존 매물 유지 종료를 사용하세요.'});
       const { data, error } = await service.rpc('gumi_finalize_import_batch', {
         p_batch_id: body.batchId,
         p_user_id: auth.user.id,
@@ -245,7 +288,7 @@ export default async function handler(req, res) {
     if (action === 'list_quick_review') {
       const { data, error } = await service
         .from('properties')
-        .select('id,listing_number,title,address,real_unit,category,deposit,rent,maintenance_fee,area,floor_info,direction,parking,move_in,approval_date,legal_notice,status,ad_visibility,review_state,availability_status')
+        .select([...new Set(('id,listing_number,title,real_unit,status,ad_visibility,review_state,availability_status,'+PUBLIC_AD_FACT_COLUMNS).split(','))].join(','))
         .eq('listing_type', 'quick')
         .eq('review_state', 'pending_review')
         .order('created_at', { ascending: false })
@@ -255,6 +298,11 @@ export default async function handler(req, res) {
     }
 
     if (action === 'approve_quick') {
+      const {data:property,error:readError}=await service.from('properties').select('*').eq('id',body.propertyId).eq('listing_type','quick').maybeSingle();
+      if(readError) throw readError;
+      if(!property) return send(res,404,{ok:false,error:'간편매물을 찾을 수 없습니다.'});
+      const missingFields=missingQuickPublicFields(property);
+      if(missingFields.length) return send(res,409,{ok:false,error:'공개 필수정보 확인 필요',missingFields});
       const { data, error } = await service.rpc('gumi_approve_quick_property', { p_property_id: body.propertyId });
       if (error) throw error;
       return send(res, data?.ok ? 200 : 409, data);
