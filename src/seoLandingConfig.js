@@ -1,4 +1,4 @@
-import { rentalTitlePriceConflict } from './propertyQuality.js';
+import { rentalTitlePriceConflict, canIndexListing } from './propertyQuality.js';
 export const SEO_LANDING_PAGES = [
   {
     slug: 'gumi-one-room',
@@ -322,7 +322,7 @@ export function matchesSeoLanding(page, property) {
 
 export function selectSeoLandingProperties(page, properties, limit = 12) {
   return (Array.isArray(properties) ? properties : [])
-    .filter((item) => matchesSeoLanding(page, item))
+    .filter((item) => canIndexListing(item) && matchesSeoLanding(page, item))
     .sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')))
     .slice(0, limit);
 }
