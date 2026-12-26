@@ -17,14 +17,12 @@ function normalizeItems(data) {
   return Array.isArray(item) ? item : [item];
 }
 
-function makeSummary(item) {
+export function makeSummary(item) {
   if (!item) return null;
 
-  const parkingCount =
-    toNumber(item.indrMechUtcnt) +
-    toNumber(item.oudrMechUtcnt) +
-    toNumber(item.indrAutoUtcnt) +
-    toNumber(item.oudrAutoUtcnt);
+  const parkingParts = [item.indrMechUtcnt,item.oudrMechUtcnt,item.indrAutoUtcnt,item.oudrAutoUtcnt];
+  const parkingConfirmed = parkingParts.every(v=>/^\d+$/u.test(String(v??'').trim()));
+  const parkingCount = parkingParts.reduce((sum,v)=>sum+toNumber(v),0);
 
   return {
     대지위치: item.platPlc || "",
@@ -34,14 +32,14 @@ function makeSummary(item) {
     구조: item.strctCdNm || "",
     사용승인일: item.useAprDay || "",
     지상층수: item.grndFlrCnt || "",
-    지하층수: item.ugrndFlrCnt || "",
+    지하층수: item.ugrndFlrCnt ?? "",
     연면적: item.totArea || "",
     건축면적: item.archArea || "",
     대지면적: item.platArea || "",
     용적률산정연면적: item.vlRatEstmTotArea || "",
     세대수: item.hhldCnt || "",
     가구수: item.fmlyCnt || "",
-    주차대수: parkingCount ? String(parkingCount) : "",
+    주차대수: parkingConfirmed ? String(parkingCount) : "",
     건폐율: item.bcRat || "",
     용적률: item.vlRat || ""
   };
